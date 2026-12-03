@@ -27,9 +27,12 @@ medida). Tudo o que depende de execução está marcado como **não verificado**
 | `pe_info.py` | parser PE: arquitetura, seções, imports, exports e version info |
 | `grep_strings.py` | busca strings ASCII/UTF-16 por expressão regular |
 
-**Ferramentas indisponíveis.** O REA (CLI `rea-agents@7.0.0`) exige Node ≥ 24.22.1 e o ambiente tem 24.18.0;
-atualizar o Node seria uma instalação no sistema e não foi feita. O download do `innoextract` foi negado pela
-política de permissões. Por isso o extrator foi escrito do zero.
+**Uso do REA (limitado).** O CLI `rea-agents@7.0.0` recusou executar (exige Node ≥ 24.22.1; o ambiente tem
+24.18.0, e atualizar o Node seria instalação no sistema). Das ferramentas MCP do REA, apenas `inspect_byte_entropy`
+ficou disponível; foi usada para corroborar o §5 (evidência `ev_d16aa29da3a4ce97…`: `vc_model/6f5103…`,
+14 508 608 bytes, entropia 7,483, 222/222 blocos de 64 KiB acima de 7,2 — consistente com cifragem ou compressão,
+que a entropia não distingue). Desmontagem/decompilação via REA **não** foi realizada.
+O download do `innoextract` foi negado pela política de permissões; por isso o extrator foi escrito do zero.
 
 **Integridade da extração:** **1302/1302** arquivos extraídos têm SHA-1 idêntico ao registrado no próprio
 cabeçalho do instalador (prova de que o parser está correto). Nenhuma entrada usa a flag de criptografia de chunk do Inno.
