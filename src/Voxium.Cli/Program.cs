@@ -1,9 +1,11 @@
 using System.Diagnostics;
+using Voxium.Audio;
 using Voxium.Core.Audio;
 using Voxium.Core.Conversion;
 using Voxium.Core.Dsp;
 using Voxium.Core.Settings;
 using Voxium.Core.Voices;
+using EffectSettings = Voxium.Core.Settings.EffectSettings;
 using Voxium.Inference;
 
 namespace Voxium.Cli;
@@ -12,6 +14,7 @@ public static class Program
 {
     public static int Main(string[] args)
     {
+        Console.OutputEncoding = System.Text.Encoding.UTF8;
         if (args.Length == 0) { Usage(); return 1; }
         var opt = Options.Parse(args.Skip(1).ToArray());
         try
@@ -20,6 +23,9 @@ public static class Program
             {
                 "bench" => Bench(opt),
                 "convert" => Convert(opt),
+                "devices" => Devices(),
+                "live" => Live(opt),
+                "selftest" => SelfTest.Run(ModelsDir(opt), Console.Out),
                 _ => Unknown(args[0]),
             };
         }
@@ -35,6 +41,9 @@ public static class Program
     private static void Usage() => Console.WriteLine("""
         voxium-cli <comando> [opções]
           bench    [--backend cpu|dml] [--threads N] [--profile low|balanced|quality] [--block ms] [--f0 rmvpe|yin] [--seconds s] [--in arquivo.wav]
+          devices  lista dispositivos de entrada/saída (marca cabos virtuais)
+          live     [--input id] [--output id] [--monitor id] [--seconds s] [--record arquivo.wav] [--mute] [--pitch st] [--profile ...]
+          selftest verifica modelos, inferência e dispositivos
           convert  --in entrada.wav --out saida.wav [--voice id] [--speaker n] [--pitch st] [--backend cpu|dml] [--profile ...] [--f0 ...]
         opções comuns: --models <pasta>  (padrão: ./models ao lado do executável ou na raiz do repositório)
         """);
@@ -152,6 +161,54 @@ public static class Program
         Console.WriteLine($"memoria: working set {proc.WorkingSet64 / 1048576} MB, privada {proc.PrivateMemorySize64 / 1048576} MB");
         Console.WriteLine($"latencia algoritmica {cfg.AlgorithmicLatencyMs} ms + inferencia p95 {P(tot, 0.95):F0} ms");
         return P(tot, 0.95) < cfg.BlockMs ? 0 : 3;
+    }
+
+    private static int Devices()
+    {
+        foreach (var cap in new[] { true, false })
+        {
+            Console.WriteLine(cap ? "Entradas:" : "Saidas:");
+            foreach (var d in AudioDevices.List(cap))
+                Console.WriteLine($"  {(d.IsDefault ? "*" : " ")} {d.Name} [{d.SampleRate} Hz, {d.Channels} ch]{(d.IsVirtualCable ? " (cabo virtual)" : "")}{Environment.NewLine}      id={d.Id}");
+        }
+        if (!AudioDevices.List(false).Any(d => d.IsVirtualCable))
+            Console.WriteLine("Nenhum cabo virtual encontrado: instale um (p.ex. VB-CABLE) para usar o Voxium como microfone em outros apps.");
+        return 0;
+    }
+
+    private static int Live(Options o)
+    {
+        var models = ModelsDir(o);
+        int seconds = int.Parse(o.Get("seconds") ?? "10");
+        using var eng = new AudioEngine();
+        eng.StatusChanged += s => Console.WriteLine($"[status] {s}");
+        var cfg = Config(o);
+        eng.Start(new EngineOptions
+        {
+            InputDeviceId = o.Get("input"), OutputDeviceId = o.Get("output"), MonitorDeviceId = o.Get("monitor"),
+            ModelsDir = models, Backend = Factory(o).Backend, Threads = Factory(o).Threads, Streaming = cfg,
+            F0 = o.Get("f0") == "yin" ? F0Method.Yin : F0Method.Rmvpe, MuteOutput = o.Get("mute") != null,
+        });
+        var voice = Voice(models, o);
+        eng.SelectVoiceAsync(new VoiceEntry(voice, voice.SpeakerId, voice.Name)).GetAwaiter().GetResult();
+        eng.Pipeline!.Effects = new EffectSettings
+        {
+            PitchSemitones = double.Parse(o.Get("pitch") ?? "0", System.Globalization.CultureInfo.InvariantCulture),
+            NoiseGate = o.Get("nogate") == null,
+        };
+        eng.Pipeline.MonitorEnabled = o.Get("monitor") != null;
+        if (o.Get("record") is { } rec) eng.Pipeline.StartRecording(rec);
+        for (int s = 0; s < seconds; s++)
+        {
+            Thread.Sleep(1000);
+            var m = eng.Pipeline.Metrics;
+            Console.WriteLine($"t={s + 1,3}s entrada {m.InputLevelDb,6:F1} dB saida {m.OutputLevelDb,6:F1} dB | blocos {m.Blocks} silenciosos {m.SkippedSilentBlocks} atrasados {m.LateBlocks} | inferencia p95 {m.InferenceP95Ms:F0} ms | buffer saida {m.OutputBufferMs:F0} ms | underruns {eng.OutputUnderruns}");
+        }
+        var dur = eng.Pipeline.StopRecording();
+        var fm = eng.Pipeline.Metrics;
+        Console.WriteLine($"latencia estimada ponta a ponta: {fm.AlgorithmicLatencyMs + fm.InferenceP95Ms + eng.DeviceLatencyMs:F0} ms (algoritmica {fm.AlgorithmicLatencyMs:F0} + inferencia p95 {fm.InferenceP95Ms:F0} + dispositivos {eng.DeviceLatencyMs:F0})");
+        if (dur > TimeSpan.Zero) Console.WriteLine($"gravado: {o.Get("record")} ({dur.TotalSeconds:F1} s)");
+        return eng.State == EngineState.Running && fm.Blocks > 0 && eng.Pipeline.LastError == null ? 0 : 4;
     }
 
     private static int Convert(Options o)

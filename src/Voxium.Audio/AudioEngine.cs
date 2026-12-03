@@ -55,7 +55,7 @@ public sealed class AudioEngine : IDisposable
     public event Action<string>? StatusChanged;
     public long OutputUnderruns => _outProv?.Underruns ?? 0;
     public long CaptureOverruns => _captureRing?.Overruns ?? 0;
-    public double DeviceLatencyMs => _opt.CaptureBufferMs + _opt.RenderLatencyMs;
+    public double DeviceLatencyMs => _opt.CaptureBufferMs + _opt.RenderLatencyMs + 50; // + pré-buffer
 
     private void SetStatus(EngineState s, string msg) { State = s; Status = msg; StatusChanged?.Invoke(msg); }
 
@@ -126,7 +126,7 @@ public sealed class AudioEngine : IDisposable
         WaveFormat mix;
         using (var ac = dev.CreateAudioClient()) mix = ac.MixFormat;
         var bridge = new OutputBridge(src48, mix.SampleRate);
-        var prov = new RingWaveProvider(bridge.DeviceRing, mix.SampleRate, mix.Channels);
+        var prov = new RingWaveProvider(bridge.DeviceRing, mix.SampleRate, mix.Channels) { PrebufferFrames = mix.SampleRate / 20 }; // 50 ms
         var w = new WasapiOut(dev, AudioClientShareMode.Shared, true, latencyMs);
         w.Init(prov);
         return (w, prov, bridge);

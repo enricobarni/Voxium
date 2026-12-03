@@ -11,5 +11,6 @@
   <ItemGroup>
     <ProjectReference Include="..\Voxium.Core\Voxium.Core.csproj" />
     <ProjectReference Include="..\Voxium.Inference\Voxium.Inference.csproj" />
+    <ProjectReference Include="..\Voxium.Audio\Voxium.Audio.csproj" />
   </ItemGroup>
 </Project>

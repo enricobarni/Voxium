@@ -13,6 +13,8 @@ public sealed class RingWaveProvider : IWaveProvider
     public long Underruns { get; private set; }
     public bool Started { get; private set; }
     public volatile bool Muted;
+    public int PrebufferFrames { get; init; }
+    private bool _playing;
 
     public RingWaveProvider(RingBuffer ring, int sampleRate, int channels)
     {
@@ -26,12 +28,18 @@ public sealed class RingWaveProvider : IWaveProvider
         var outF = MemoryMarshal.Cast<byte, float>(buffer);
         int frames = outF.Length / ch;
         if (_mono.Length < frames) _mono = new float[frames];
-        int got = _ring.Read(_mono.AsSpan(0, frames));
-        if (got > 0) Started = true;
+        int got = 0;
+        // Pré-buffer: só toca quando há um colchão acumulado; após underrun, volta a acumular.
+        if (_playing || _ring.Count >= frames + PrebufferFrames)
+        {
+            _playing = true;
+            got = _ring.Read(_mono.AsSpan(0, frames));
+            Started = true;
+        }
         if (got < frames)
         {
             Array.Clear(_mono, got, frames - got);
-            if (Started) Underruns++;
+            if (_playing && got < frames) { Underruns++; _playing = false; }
         }
         bool mute = Muted;
         for (int f = 0; f < frames; f++)
