@@ -155,6 +155,31 @@ public class InferenceTests(ModelFixture fx) : IClassFixture<ModelFixture>
     }
 
     [Fact]
+    public void Silence_skips_inference_and_resumes_with_fade_in()
+    {
+        TestPaths.RequireModels();
+        using var conv = RvcStreamingConverter.Create(fx.Shared!, fx.Voice!, StreamingConfig.ForProfile(LatencyProfile.LowLatency));
+        var o = new float[conv.OutputBlockSamples];
+        var sw = Stopwatch.StartNew();
+        conv.PushSilence(new float[conv.InputBlockSamples], o);
+        Assert.True(sw.ElapsedMilliseconds < 5);
+        Assert.All(o, v => Assert.Equal(0f, v));
+        conv.Process(fx.Speech.AsSpan(16000, conv.InputBlockSamples), o);
+        Assert.True(Math.Abs(o[0]) < 0.05f, "sem fade-in após silêncio");
+    }
+}
+
+/// <summary>Testes de desempenho/tempo real: rodam sozinhos (sem outros testes disputando a CPU).</summary>
+[CollectionDefinition(Name, DisableParallelization = true)]
+public sealed class RealtimeCollection { public const string Name = "Realtime (isolado)"; }
+
+[Collection(RealtimeCollection.Name)]
+public class RealtimePerformanceTests : IDisposable
+{
+    private readonly ModelFixture fx = new();
+    public void Dispose() => fx.Dispose();
+
+    [Fact]
     public void Streaming_block_processing_is_faster_than_realtime_on_cpu()
     {
         TestPaths.RequireModels();
@@ -175,17 +200,4 @@ public class InferenceTests(ModelFixture fx) : IClassFixture<ModelFixture>
         Assert.True(p95 < cfg.BlockMs, $"p95 {p95:F0} ms ≥ bloco {cfg.BlockMs} ms (não é tempo real)");
     }
 
-    [Fact]
-    public void Silence_skips_inference_and_resumes_with_fade_in()
-    {
-        TestPaths.RequireModels();
-        using var conv = RvcStreamingConverter.Create(fx.Shared!, fx.Voice!, StreamingConfig.ForProfile(LatencyProfile.LowLatency));
-        var o = new float[conv.OutputBlockSamples];
-        var sw = Stopwatch.StartNew();
-        conv.PushSilence(new float[conv.InputBlockSamples], o);
-        Assert.True(sw.ElapsedMilliseconds < 5);
-        Assert.All(o, v => Assert.Equal(0f, v));
-        conv.Process(fx.Speech.AsSpan(16000, conv.InputBlockSamples), o);
-        Assert.True(Math.Abs(o[0]) < 0.05f, "sem fade-in após silêncio");
-    }
 }
