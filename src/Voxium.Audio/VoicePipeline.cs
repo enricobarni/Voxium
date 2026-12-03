@@ -149,6 +149,7 @@ public sealed class VoicePipeline : IDisposable
             old = _conv; _conv = _pendingConv; _pendingConv = null; _pendingSet = false;
         }
         if (old != null && !ReferenceEquals(old, _conv)) old.Dispose();
+        _voicedMs.Clear(); // tempos do modelo anterior não valem para o novo
         _fifo16.Clear(); _fifo48.Clear(); // alinhamento novo de blocos
         if (_conv != null) _blockMs = _conv.Config.BlockMs;
     }
@@ -157,7 +158,9 @@ public sealed class VoicePipeline : IDisposable
     {
         if (_voicedMs.Count == 0) return 0;
         var s = _voicedMs.OrderBy(v => v).ToArray();
-        return Math.Min(s[(int)(s.Length * 0.95)], _blockMs * 0.9);
+        // p95 sem cair no máximo absoluto (um pico isolado de GC/CPU não deve fixar o atraso por 20 blocos)
+        int i = Math.Clamp((int)Math.Ceiling(s.Length * 0.95) - 2, 0, s.Length - 1);
+        return Math.Min(s[i], _blockMs * 0.9);
     }
 
     private void UpdateEffects()

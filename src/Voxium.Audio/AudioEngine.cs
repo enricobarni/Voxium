@@ -39,6 +39,9 @@ public sealed class AudioEngine : IDisposable
 {
     private WasapiCapture? _capture;
     private Thread? _feeder;
+    private long _feedStart;
+    /// <summary>Instante (Stopwatch.GetTimestamp) em que a entrada por arquivo entregou o primeiro quadro; 0 = ainda não.</summary>
+    public long FeedStartTimestamp => Interlocked.Read(ref _feedStart);
     private WasapiOut? _out, _mon;
     private RingWaveProvider? _outProv, _monProv;
     private RingBuffer? _captureRing;
@@ -94,6 +97,7 @@ public sealed class AudioEngine : IDisposable
             _shared = null;
         }
         _opt = opt;
+        Interlocked.Exchange(ref _feedStart, 0);
         if (opt.InputFile != null)
         {
             var src = SoundLoader.Load48kMono(opt.InputFile, maxSeconds: 600);
@@ -167,6 +171,7 @@ public sealed class AudioEngine : IDisposable
         var period = new float[src.Length + gap];
         src.CopyTo(period, 0);
         var sw = System.Diagnostics.Stopwatch.StartNew();
+        Interlocked.Exchange(ref _feedStart, System.Diagnostics.Stopwatch.GetTimestamp());
         long sent = 0;
         while (_running)
         {
@@ -306,7 +311,8 @@ public sealed class AudioEngine : IDisposable
         bool dspExited = _dsp == null || _dsp.Join(TimeSpan.FromSeconds(30));
         _dsp = null;
         _capture?.Dispose(); _capture = null;
-        _feeder?.Join(1000); _feeder = null;
+        if (_feeder is { IsAlive: true } feeder) feeder.Join(1000); // pode nunca ter iniciado se StartCore falhou
+        _feeder = null;
         _out?.Stop(); _out?.Dispose(); _out = null;
         _mon?.Stop(); _mon?.Dispose(); _mon = null;
         if (dspExited) Pipeline?.Dispose();

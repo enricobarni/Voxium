@@ -20,7 +20,7 @@ Resultado: **60 aprovados, 0 falhas, 0 ignorados, exit 0** (inclui o teste ponta
 | Inferência (`InferenceTests`) | 7 + teorias | ContentVec ONNX vs PyTorch (cos > 0,999); F0 RMVPE (< 1 cent); `skip_head`/`return_length`; rejeição de ONNX incompatível; silêncio pula inferência; conversão preserva F0 transposto 0/+5/−4 st (< 50 cents) e conteúdo |
 | Tempo real (`RealtimePerformanceTests`) | 1 | processamento de blocos mais rápido que o tempo real na CPU |
 | Pipeline (`PipelineTests`) | 4 | bypass com ganho unitário e ordem preservada; conversão em tempo simulado sem cliques na troca; soundboard (cue só no monitor); efeitos |
-| Cabo virtual (`VirtualCableEndToEndTests`) | 1 | voz convertida chega por `CABLE Input → CABLE Output`: nível > −40 dBFS, correlação > 0,5, tom < 100 cents, atraso 100–1000 ms, **≤ 5 cortes**, estimativa do app não subestima > 150 ms (ignorado sem VB-CABLE) |
+| Cabo virtual (`VirtualCableEndToEndTests`) | 1 | voz convertida chega por `CABLE Input → CABLE Output`: nível > −40 dBFS, correlação > 0,5, tom < 100 cents, atraso 100–1000 ms medido a partir do primeiro quadro entregue, **≤ 1 corte em regime** (2ª repetição), estimativa do app não subestima > 150 ms (ignorado sem VB-CABLE) |
 | Dispositivos reais (`DeviceTests`) | 3 | enumeração com formatos; **motor ao vivo com microfone e saída reais**; **trocar threads recria as sessões ONNX** |
 | Saída (`RingWaveProviderTests`) | 2 | descarte de excesso no consumidor, na taxa do dispositivo (96 kHz), preservando ordem; nada descartado dentro do limite |
 | Atalhos (`HotkeyTests`) | 8 | gestos válidos; inválidos (`Ctrl+Foo`, só modificadores, vazio) retornam falso **sem exceção** |
@@ -41,7 +41,7 @@ Os testes em negrito são regressões dos achados da revisão independente (seç
 | UI (4 páginas) | abrir `Voxium.exe`, navegar via UI Automation, captura de tela, fechar | 0 | PASS | `docs/voxium-vozes.png`, `docs/voxium-configuracoes.png`; log `content rendered` em ~0,5 s |
 | Funcionamento sem GPU | todos os checks acima na CPU | — | PASS | máquina sem GPU dedicada |
 | Instalação do VB-CABLE 4.6 (autorizada pelo usuário) | `VBCABLE_Setup_x64.exe -i -h` (elevado, UAC aprovado pelo usuário) | 0 | PASS | pacote oficial `download.vb-audio.com`, SHA-256 `bc44e897…6eb90`; assinaturas Authenticode válidas (VB-Audio/Vincent Burel; catálogo Microsoft WHCP); endpoints OK sem reinício; dispositivos padrão do usuário inalterados |
-| Microfone virtual ponta a ponta | `Voxium.Tests.exe -class Voxium.Tests.VirtualCableEndToEndTests` (2×) | 0 | PASS | −18 dBFS; tom +0/+3 cents; correlação 0,90–0,91; atraso **790–800 ms**; 1–2 cortes |
+| Microfone virtual ponta a ponta | `Voxium.Tests.exe -class Voxium.Tests.VirtualCableEndToEndTests` (3×) | 0 | PASS | −17,7 dBFS; tom +3/+4 cents; correlação 0,88–0,90; atraso **710–730 ms** (estimado 644–689); cortes: 2 no aquecimento, 0–1 em regime |
 | OBS Studio 32.2.2 | perfil/coleção temporários com Mic/Aux = `CABLE Output`, `--startrecording`, Voxium transmitindo 25 s; análise do MP4 gravado | 0 | PASS | voz encontrada na gravação (correlação 0,88), −17,3 dBFS, tom +3 cents; configuração do OBS restaurada do backup (idêntica) |
 | Discord 1.0.9270 | — | — | **NOT_RUN** | sem ferramenta de controle de tela na sessão; o Discord lê o mesmo endpoint WASAPI validado acima; passos manuais no README |
 | Latência acústica (boca → app de destino) | — | — | **NOT_RUN** | o microfone da máquina capta ~−100 dB (mudo/bloqueado); medida a latência elétrica pelo cabo |
@@ -60,7 +60,7 @@ Os testes em negrito são regressões dos achados da revisão independente (seç
 | ZIP falhava no build | build completo | `tar` do Git no PATH | `System32\tar.exe` | build PASS |
 | StopSounds deixava sons enfileirados tocarem | teste de pipeline (M4) | fila não era limpa | fila descartada | teste PASS |
 | Latência exibida subestimada (470 vs 900 ms reais) | medição pelo cabo virtual | estimativa ignorava a fila de saída | fila medida (piso por ~1 s) somada à estimativa; teto da fila 1 bloco + 80 ms | E2E PASS (estimativa a ≤ 150 ms) |
-| Cortes na volta da fala com a porta de ruído ligada | medição pelo cabo virtual | blocos silenciosos saíam ~200 ms antes dos com voz | atraso constante (p95 da inferência) nos silenciosos | 21 → 4 cortes em 40 s; E2E ≤ 5 |
+| Cortes na volta da fala com a porta de ruído ligada | medição pelo cabo virtual | blocos silenciosos saíam ~200 ms antes dos com voz | atraso constante (p95 da inferência) nos silenciosos | 21 → 4 cortes em 40 s; E2E ≤ 1 em regime |
 | Crash ao parar o motor durante inferência | teste de dispositivo (M4) | sessões liberadas antes da thread DSP sair | `Join` antes de liberar | teste PASS |
 
 ## 4. Revisão independente
@@ -94,6 +94,16 @@ confirmados como resolvidos; nenhum P0/P1 aberto. Três P2 novos, todos corrigid
 | R2-2 | duas seleções de voz seguidas: Start/Dispose esperava só a última criação de conversor | corrigido (todas as criações pendentes são esperadas) |
 | R2-3 | enum fora da faixa no settings.json derrubava a UI | corrigido + teste (`Load_normalizes_nulls_and_out_of_range_values`) |
 | R2-P2-8 | lock de ciclo de vida pode congelar a UI até ~90 s no pior caso (Join 30 s + espera 60 s) ao fechar durante uma carga | aceito como limitação: sem deadlock; só ocorre com inferência travada |
+
+Revisão da etapa do cabo virtual (branch `feature/virtual-cable-e2e`): sem P0. Corrigidos: P1 — `Join` em
+thread de entrada nunca iniciada se `Start` falhasse; P2 — t0 do teste incluía a abertura de dispositivos (~80 ms);
+P2 — `HoldMs` caía no máximo da janela e não era limpo ao trocar de voz. Não corrigidos (registrados):
+
+| ID | Achado | Decisão |
+|---|---|---|
+| P2 | após uma inferência muito atrasada (~600 ms), 2 blocos saem de uma vez e o teto de 1 bloco + 80 ms descarta ~220 ms de fala antiga | aceito: troca deliberada de latência por descarte só em picos raros (0–1 bloco atrasado por execução); melhoria futura: `Pump` entre blocos |
+| P2 | a estimativa ainda fica 40–70 ms abaixo do real (lado do receptor) | documentado no BENCHMARKS |
+| P3 | piso da fila subestima por ~1 s logo após início/underrun; `InferenceMs` passa a incluir a espera dos blocos silenciosos | aceito; só afeta o número exibido por 1 s |
 
 ## 5. Verificação independente
 

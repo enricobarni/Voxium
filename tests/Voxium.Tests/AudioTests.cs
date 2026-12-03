@@ -235,26 +235,31 @@ public class VirtualCableEndToEndTests
             lock (recLock) rec.AddRange(tmp.AsSpan(0, n).ToArray());
         };
         var clock = System.Diagnostics.Stopwatch.StartNew();
+        long clock0 = System.Diagnostics.Stopwatch.GetTimestamp();
         cap.StartRecording();
         double tRec = clock.Elapsed.TotalSeconds;
 
         using var eng = new AudioEngine();
         var lib = new Voxium.Core.Voices.VoiceLibrary(Path.Combine(TestPaths.Models, "voices"));
-        double tFeed = clock.Elapsed.TotalSeconds;
         eng.Start(new EngineOptions
         {
             ModelsDir = TestPaths.Models, Threads = 6, InputFile = wav, OutputDeviceId = cableIn!.Id,
             Streaming = StreamingConfig.ForProfile(LatencyProfile.Balanced),
         });
+        // t0 real da entrada: o primeiro quadro entregue pelo alimentador (não o início de Start, que abre dispositivos)
+        while (eng.FeedStartTimestamp == 0) await Task.Delay(1, ct);
+        double tFeed = (eng.FeedStartTimestamp - clock0) / (double)System.Diagnostics.Stopwatch.Frequency;
         await eng.SelectVoiceAsync(lib.Entries().First());
         var src48 = SoundLoader.Load48kMono(wav);
         double periodSec = (src48.Length + 48000) / 48000.0;
-        // espera a 2ª repetição completa (a 1ª pode começar em bypass enquanto a voz carrega) + folga de latência
-        await Task.Delay(TimeSpan.FromSeconds(tFeed - clock.Elapsed.TotalSeconds + 2 * periodSec + 1.5), ct);
+        // cortes em regime: só durante a 2ª repetição (a 1ª inclui carga da voz e saída do bypass)
+        await Task.Delay(TimeSpan.FromSeconds(Math.Max(0, tFeed - clock.Elapsed.TotalSeconds + periodSec + 1.0)), ct);
+        long underrunsWarmup = eng.OutputUnderruns;
+        await Task.Delay(TimeSpan.FromSeconds(Math.Max(0, tFeed - clock.Elapsed.TotalSeconds + 2 * periodSec + 1.5)), ct);
         cap.StopRecording();
         var m = eng.Pipeline!.Metrics;
         double estimated = eng.EstimatedLatencyMs(m), queueMs = eng.OutputQueueMs;
-        long underruns = eng.OutputUnderruns;
+        long underruns = eng.OutputUnderruns - underrunsWarmup;
         eng.Stop();
         float[] y; lock (recLock) y = rec.ToArray();
 
@@ -294,15 +299,15 @@ public class VirtualCableEndToEndTests
         TestContext.Current.SendDiagnosticMessage(
             $"cabo: {cableIn.Name} → {cableOut.Name} | nível {levelDb:F1} dBFS | F0 entrada {f0In:F1} Hz, recebida {f0Out:F1} Hz ({cents:+0;-0} cents) | " +
             $"atraso ponta a ponta medido {latencyMs:F0} ms (correlação {best:F2}), estimado pelo app {estimated:F0} ms (fila {queueMs:F0} ms) | " +
-            $"blocos {m.Blocks} atrasados {m.LateBlocks} | underruns {underruns}");
+            $"blocos {m.Blocks} atrasados {m.LateBlocks} | cortes aquecimento {underrunsWarmup}, em regime {underruns}");
 
         Assert.True(levelDb > -40, $"sinal fraco no microfone virtual: {levelDb:F1} dBFS");
         Assert.True(best > 0.5, $"voz recebida não acompanha a entrada (correlação {best:F2})");
         Assert.InRange(latencyMs, 100, 1000);
         Assert.True(Math.Abs(cents) < 100, $"tom recebido difere {cents:F0} cents");
         // porta de ruído ligada (padrão): blocos silenciosos não podem antecipar a saída e esvaziar a fila
-        // (antes da correção: 11–15 cortes em ~24 s; restam só os do aquecimento/carga da voz)
-        Assert.True(underruns <= 5, $"cortes na saída: {underruns}");
+        // (antes da correção: ~0,5 corte/s durante a fala; em regime agora deve ser 0, tolerado 1)
+        Assert.True(underruns <= 1, $"cortes em regime na saída: {underruns}");
         // a latência exibida ao usuário não pode subestimar a real em mais que ~150 ms (cabo + captura não entram)
         Assert.True(estimated > latencyMs - 150, $"estimativa {estimated:F0} ms subestima a medida {latencyMs:F0} ms");
     }

@@ -39,11 +39,16 @@ da correlação cruzada entre os envelopes de energia da entrada e do sinal rece
 |---|---|---|---|---|
 | v0.1.0 (fila até 1,5 bloco; silêncio entregue na hora) | **900 ms** | 470 ms (subestimava: ignorava a fila) | 12 | +2 cents |
 | + fila até 1 bloco + 80 ms | 750–760 ms | 641–644 ms | 11–15 | +6 a +9 cents |
-| + atraso constante nos blocos silenciosos (atual) | **790–800 ms** | 665–690 ms | **1–2** (aquecimento) | 0 a +3 cents |
+| + atraso constante nos blocos silenciosos | 790–800 ms¹ | 665–690 ms | 1–2 | 0 a +3 cents |
+| + t0 da medição corrigido (atual; 3 execuções) | **710–730 ms** | 644–689 ms | 2 no aquecimento, **0–1 em regime** | +3 a +4 cents |
 
 Composição atual: bloco 300 + janelas 60 (algorítmica 360) + inferência ~210 + fila de saída 40–70 + buffers
-WASAPI 60 ≈ 690 ms estimados; os ~110 ms restantes são do lado de quem recebe (buffer do cabo e da captura) e não
-são visíveis ao Voxium. Perfil Baixa latência + YIN reduz ~150 ms.
+WASAPI 60 ≈ 650–690 ms estimados; os 40–70 ms restantes são do lado de quem recebe (buffer do cabo e da captura) e
+não são visíveis ao Voxium.
+
+¹ As linhas anteriores mediam o atraso a partir da chamada `Start` (que inclui abrir os dispositivos, ~80 ms);
+a revisão independente apontou o viés e o teste passou a usar o instante do primeiro quadro entregue. As diferenças
+entre versões continuam válidas (mesmo viés em todas), os valores absolutos corretos são os da última linha. Perfil Baixa latência + YIN reduz ~150 ms.
 
 Descoberta da medição: com a porta de ruído ligada, blocos silenciosos (sem inferência) saíam ~200 ms antes dos
 blocos com voz; na volta da fala a fila esvaziava e o áudio cortava (21 cortes em 40 s com fala intercalada).
