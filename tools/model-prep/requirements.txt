@@ -1,0 +1,9 @@
+# instalar com: uv pip install --index-url https://download.pytorch.org/whl/cpu --extra-index-url https://pypi.org/simple -r requirements.txt
+torch==2.7.1
+numpy
+onnx==1.23.2
+onnxruntime==1.32.0
+transformers==5.25.1
+huggingface_hub
+scipy
+soundfile
