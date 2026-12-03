@@ -45,7 +45,8 @@ public sealed class AudioEngine : IDisposable
     private (InferenceBackend Backend, int Threads) _sharedKey;
     private readonly object _life = new();
     private volatile bool _disposed;
-    private Task? _loadTask, _createTask;
+    private Task? _loadTask;
+    private readonly List<Task> _creates = new(); // todas as criações de conversor em andamento (lock _creates)
     private EngineOptions _opt = new();
     private int _captureRate;
     private OutputBridge? _outBridge, _monBridge;
@@ -135,7 +136,9 @@ public sealed class AudioEngine : IDisposable
     private void WaitPending()
     {
         try { _loadTask?.Wait(TimeSpan.FromSeconds(60)); } catch { }
-        try { _createTask?.Wait(TimeSpan.FromSeconds(60)); } catch { }
+        Task[] pending;
+        lock (_creates) { _creates.RemoveAll(t => t.IsCompleted); pending = _creates.ToArray(); }
+        try { Task.WaitAll(pending, TimeSpan.FromSeconds(60)); } catch { }
     }
 
     /// <summary>Adapta o anel de 48 kHz do pipeline à taxa/canais do dispositivo de saída.</summary>
@@ -213,16 +216,22 @@ public sealed class AudioEngine : IDisposable
         while (State == EngineState.Loading) await Task.Delay(50);
         if (_shared == null || Pipeline == null) throw new InvalidOperationException(Status);
         var shared = _shared; var pipeline = Pipeline; var cfg = _opt.Streaming;
-        var create = Task.Run(() => RvcStreamingConverter.Create(shared, voice.Model, cfg));
-        _createTask = create;
+        Task<RvcStreamingConverter> create;
+        lock (_creates)
+        {
+            create = Task.Run(() => RvcStreamingConverter.Create(shared, voice.Model, cfg));
+            _creates.Add(create); // Start/Dispose esperam todas antes de liberar as sessões compartilhadas
+        }
         var conv = await create;
-        conv.Params = new ConversionParams { SpeakerId = voice.SpeakerId, F0Method = _opt.F0 };
+        // preserva o F0 escolhido na UI desde o último Start (pipeline.F0); senão, o das opções
+        var f0 = pipeline.F0 ?? _opt.F0;
+        conv.Params = new ConversionParams { SpeakerId = voice.SpeakerId, F0Method = f0 };
         lock (_life)
         {
             // o engine pode ter sido reiniciado/descartado enquanto o conversor era criado
             if (_disposed || !ReferenceEquals(pipeline, Pipeline)) { conv.Dispose(); return; }
             _params = conv.Params;
-            pipeline.F0 = _opt.F0;
+            pipeline.F0 = f0;
             pipeline.SetConverter(conv);
         }
         CurrentVoiceKey = voice.Key;

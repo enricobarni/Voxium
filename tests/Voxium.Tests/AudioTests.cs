@@ -143,8 +143,8 @@ public class DeviceTests
         var a = await StartWith(2);
         var b = await StartWith(3);
         TestContext.Current.SendDiagnosticMessage($"{a} -> {b}");
-        Assert.Contains("2", a);
-        Assert.Contains("3", b); // antes da correção, as sessões antigas (2 threads) eram reutilizadas
+        Assert.Contains("(2 threads)", a);
+        Assert.Contains("(3 threads)", b); // antes da correção, as sessões antigas (2 threads) eram reutilizadas
     }
 
     [Fact]

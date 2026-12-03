@@ -36,12 +36,13 @@ public class SettingsTests
         try
         {
             Directory.CreateDirectory(dir);
-            File.WriteAllText(p, """{ "Effects": null, "Hotkeys": null, "Soundboard": [ null, { "Name": "a", "Path": "" } ], "Threads": 999 }""");
+            File.WriteAllText(p, """{ "Effects": null, "Hotkeys": null, "Soundboard": [ null, { "Name": "a", "Path": "" } ], "Threads": 999, "Profile": 99, "F0": 7, "Backend": 42 }""");
             var l = SettingsStore.Load(p);
             Assert.NotNull(l.Effects);
             Assert.NotNull(l.Hotkeys);
             Assert.Empty(l.Soundboard);
             Assert.InRange(l.Threads, 1, Environment.ProcessorCount);
+            Assert.True(Enum.IsDefined(l.Profile) && Enum.IsDefined(l.F0) && Enum.IsDefined(l.Backend));
         }
         finally { if (Directory.Exists(dir)) Directory.Delete(dir, true); }
     }

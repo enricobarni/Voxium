@@ -79,7 +79,33 @@ código antes da correção:
 | P3 | cue no microfone virtual; atalhos duplicados; atalho da Área de Trabalho alheio | corrigidos |
 | P3 | PTT com granularidade de bloco; import assume 40 kHz | documentados no README |
 
-## 5. Limitações dos testes
+Segunda rodada (ciclo 2/2, sobre o commit de correções): P1-1, P1-2/P2-6, P1-3, P2-4, P2-5, P2-7, P2-10 e P2-11
+confirmados como resolvidos; nenhum P0/P1 aberto. Três P2 novos, todos corrigidos:
+
+| ID | Achado | Estado |
+|---|---|---|
+| R2-1 | trocar de voz restaurava o F0 do último início, ignorando a escolha feita na UI | corrigido (`pipeline.F0 ?? opções`) |
+| R2-2 | duas seleções de voz seguidas: Start/Dispose esperava só a última criação de conversor | corrigido (todas as criações pendentes são esperadas) |
+| R2-3 | enum fora da faixa no settings.json derrubava a UI | corrigido + teste (`Load_normalizes_nulls_and_out_of_range_values`) |
+| R2-P2-8 | lock de ciclo de vida pode congelar a UI até ~90 s no pior caso (Join 30 s + espera 60 s) ao fechar durante uma carga | aceito como limitação: sem deadlock; só ocorre com inferência travada |
+
+## 5. Verificação independente
+
+Agente verificador em contexto separado, comandos literais a partir de `C:\Voxium`, HEAD `9009ff9`:
+
+| Critério | Exit | Estado | Linha-chave |
+|---|---|---|---|
+| árvore limpa | — | PASS | 0 arquivos alterados |
+| `dotnet build Voxium.slnx -c Release` | 0 | PASS | 0 avisos, 0 erros |
+| `dotnet test --project tests/Voxium.Tests -c Release` | 0 | PASS | 59 aprovados, 0 falhas |
+| `dist\Voxium\Voxium.exe --selftest` | 0 | PASS | `SELFTEST OK` |
+| `voxium-cli bench --in tests\fixtures\speech16k.wav` | 0 | PASS | RTF p50 0,679 |
+| hash do exe = `SHA256SUMS.txt` | — | PASS | iguais |
+
+Após as correções da segunda rodada: `dotnet test` 59/59 exit 0 e `build\build.ps1 -SkipTests` exit 0
+(`SELFTEST OK`, ZIP regenerado; `Voxium.exe` SHA-256 `e0754bd4…3884004`).
+
+## 6. Limitações dos testes
 
 - Não há testes automatizados de UI (somente captura + navegação scriptada); a lógica de view-model é coberta
   indiretamente.
