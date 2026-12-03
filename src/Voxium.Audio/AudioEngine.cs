@@ -26,6 +26,9 @@ public sealed record EngineOptions
     public int RenderLatencyMs { get; init; } = 40;
     /// <summary>Não envia áudio ao dispositivo de saída (útil em testes); a cadeia continua rodando.</summary>
     public bool MuteOutput { get; init; }
+    /// <summary>Em vez do microfone, toca este arquivo (em loop, 1 s de silêncio entre repetições) em ritmo de
+    /// tempo real. Usado em testes ponta a ponta e demonstrações.</summary>
+    public string? InputFile { get; init; }
 }
 
 /// <summary>
@@ -35,6 +38,7 @@ public sealed record EngineOptions
 public sealed class AudioEngine : IDisposable
 {
     private WasapiCapture? _capture;
+    private Thread? _feeder;
     private WasapiOut? _out, _mon;
     private RingWaveProvider? _outProv, _monProv;
     private RingBuffer? _captureRing;
@@ -60,7 +64,16 @@ public sealed class AudioEngine : IDisposable
     public event Action<string>? StatusChanged;
     public long OutputUnderruns => _outProv?.Underruns ?? 0;
     public long CaptureOverruns => _captureRing?.Overruns ?? 0;
-    public double DeviceLatencyMs => _opt.CaptureBufferMs + _opt.RenderLatencyMs + 50; // + pré-buffer
+    /// <summary>Buffers de captura e de renderização WASAPI.</summary>
+    public double DeviceLatencyMs => _opt.CaptureBufferMs + _opt.RenderLatencyMs;
+    /// <summary>Atraso medido da fila de saída (piso de ocupação na última ~1 s).</summary>
+    public double OutputQueueMs => _outProv is { } p ? p.QueueFloorFrames * 1000.0 / p.WaveFormat.SampleRate : 0;
+
+    /// <summary>
+    /// Latência ponta a ponta estimada: bloco + janelas (algorítmica) + inferência p95 + fila de saída medida +
+    /// buffers de dispositivo. Validada contra medição real pelo cabo virtual (teste VirtualCableEndToEndTests).
+    /// </summary>
+    public double EstimatedLatencyMs(PipelineMetrics m) => m.AlgorithmicLatencyMs + m.InferenceP95Ms + OutputQueueMs + DeviceLatencyMs;
 
     private void SetStatus(EngineState s, string msg) { State = s; Status = msg; StatusChanged?.Invoke(msg); }
 
@@ -81,19 +94,33 @@ public sealed class AudioEngine : IDisposable
             _shared = null;
         }
         _opt = opt;
-        var inDev = AudioDevices.Open(opt.InputDeviceId, capture: true);
-        _capture = new WasapiCapture(inDev, true, opt.CaptureBufferMs);
-        _captureRate = _capture.WaveFormat.SampleRate;
-        _captureRing = new RingBuffer(_captureRate * 2);
-        Pipeline = new VoicePipeline(_captureRate, opt.Streaming.BlockMs);
-        var monoBuf = new float[_captureRate];
-        _capture.DataAvailable += (_, e) =>
+        if (opt.InputFile != null)
         {
-            int n = AudioDevices.ToMono(e.BufferSpan.Slice(0, e.BytesRecorded), _capture.WaveFormat, monoBuf);
-            _captureRing.Write(monoBuf.AsSpan(0, n));
-            _dataReady.Set();
-        };
-        _capture.RecordingStopped += (_, e) => { if (e.Exception != null && _running) SetStatus(EngineState.Error, $"captura parou: {e.Exception.Message}"); };
+            var src = SoundLoader.Load48kMono(opt.InputFile, maxSeconds: 600);
+            _captureRate = VoicePipeline.OutRate;
+            _captureRing = new RingBuffer(_captureRate * 2);
+            Pipeline = new VoicePipeline(_captureRate, opt.Streaming.BlockMs);
+            var ring = _captureRing;
+            _feeder = new Thread(() => FeedFile(src, ring)) { Name = "Voxium file input", IsBackground = true };
+        }
+        else
+        {
+            var inDev = AudioDevices.Open(opt.InputDeviceId, capture: true);
+            var cap = new WasapiCapture(inDev, true, opt.CaptureBufferMs);
+            _capture = cap;
+            _captureRate = cap.WaveFormat.SampleRate;
+            _captureRing = new RingBuffer(_captureRate * 2);
+            Pipeline = new VoicePipeline(_captureRate, opt.Streaming.BlockMs);
+            var monoBuf = new float[_captureRate];
+            var ring = _captureRing;
+            cap.DataAvailable += (_, e) =>
+            {
+                int n = AudioDevices.ToMono(e.BufferSpan.Slice(0, e.BytesRecorded), cap.WaveFormat, monoBuf);
+                ring.Write(monoBuf.AsSpan(0, n));
+                _dataReady.Set();
+            };
+            cap.RecordingStopped += (_, e) => { if (e.Exception != null && _running) SetStatus(EngineState.Error, $"captura parou: {e.Exception.Message}"); };
+        }
 
         var outDev = AudioDevices.Open(opt.OutputDeviceId, capture: false);
         (_out, _outProv, _outBridge) = OpenOutput(outDev, Pipeline.Output, opt.RenderLatencyMs, opt.Streaming.BlockMs);
@@ -112,7 +139,8 @@ public sealed class AudioEngine : IDisposable
         _running = true;
         _dsp = new Thread(DspLoop) { Name = "Voxium DSP", IsBackground = true, Priority = ThreadPriority.Highest };
         _dsp.Start();
-        _capture.StartRecording();
+        _capture?.StartRecording();
+        _feeder?.Start();
         _out.Play();
         _mon?.Play();
         SetStatus(EngineState.Loading, "carregando modelos…");
@@ -130,6 +158,29 @@ public sealed class AudioEngine : IDisposable
             }
             catch (Exception e) { SetStatus(EngineState.Error, $"falha ao carregar modelos: {e.Message}"); }
         });
+    }
+
+    /// <summary>Entrega o arquivo ao anel de captura em blocos de 10 ms, cadenciado pelo relógio real.</summary>
+    private void FeedFile(float[] src, RingBuffer ring)
+    {
+        int chunk = _captureRate / 100, gap = _captureRate; // 10 ms; 1 s de silêncio entre repetições
+        var period = new float[src.Length + gap];
+        src.CopyTo(period, 0);
+        var sw = System.Diagnostics.Stopwatch.StartNew();
+        long sent = 0;
+        while (_running)
+        {
+            long due = (long)(sw.Elapsed.TotalSeconds * _captureRate);
+            while (sent + chunk <= due && _running)
+            {
+                int pos = (int)(sent % period.Length);
+                int n = Math.Min(chunk, period.Length - pos);
+                ring.Write(period.AsSpan(pos, n));
+                sent += n;
+            }
+            _dataReady.Set();
+            Thread.Sleep(5);
+        }
     }
 
     /// <summary>Espera cargas de modelo/conversor em andamento (rodam no pool, sem contexto de UI).</summary>
@@ -168,7 +219,9 @@ public sealed class AudioEngine : IDisposable
         var prov = new RingWaveProvider(bridge.DeviceRing, mix.SampleRate, mix.Channels)
         {
             PrebufferFrames = mix.SampleRate / 20, // 50 ms
-            MaxQueuedFrames = Math.Min(bridge.DeviceRing.Capacity / 2, (int)(blockMs * 1.5 * mix.SampleRate / 1000)),
+            // teto = 1 bloco + 80 ms de folga para variação da inferência: a saída chega em pedaços de 1 bloco,
+            // então a fila não precisa reter mais que isso (antes 1,5 bloco deixava ~150 ms extras de atraso)
+            MaxQueuedFrames = Math.Min(bridge.DeviceRing.Capacity / 2, (int)((blockMs + 80) * mix.SampleRate / 1000.0)),
         };
         var w = new WasapiOut(dev, AudioClientShareMode.Shared, true, latencyMs);
         w.Init(prov);
@@ -253,6 +306,7 @@ public sealed class AudioEngine : IDisposable
         bool dspExited = _dsp == null || _dsp.Join(TimeSpan.FromSeconds(30));
         _dsp = null;
         _capture?.Dispose(); _capture = null;
+        _feeder?.Join(1000); _feeder = null;
         _out?.Stop(); _out?.Dispose(); _out = null;
         _mon?.Stop(); _mon?.Dispose(); _mon = null;
         if (dspExited) Pipeline?.Dispose();

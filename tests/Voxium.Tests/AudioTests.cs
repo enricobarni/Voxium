@@ -201,3 +201,131 @@ public class RingWaveProviderTests
         Assert.Equal(10000 - 480, ring.Count);
     }
 }
+
+/// <summary>
+/// Ponta a ponta pelo microfone virtual: Voxium → "CABLE Input" → (driver) → "CABLE Output" → gravador
+/// (o mesmo caminho que Discord/OBS usam). Requer VB-CABLE instalado; senão é ignorado.
+/// </summary>
+[Collection(RealtimeCollection.Name)]
+public class VirtualCableEndToEndTests
+{
+    [Fact]
+    public async Task Converted_voice_arrives_through_virtual_cable_with_pitch_and_bounded_latency()
+    {
+        Assert.SkipUnless(TestPaths.ModelsAvailable, "modelos ausentes");
+        var outs = AudioDevices.List(capture: false);
+        var ins = AudioDevices.List(capture: true);
+        var cableIn = outs.FirstOrDefault(d => d.Name.StartsWith("CABLE Input", StringComparison.OrdinalIgnoreCase));
+        var cableOut = ins.FirstOrDefault(d => d.Name.StartsWith("CABLE Output", StringComparison.OrdinalIgnoreCase));
+        Assert.SkipWhen(cableIn == null || cableOut == null, "VB-CABLE não instalado");
+        var ct = TestContext.Current.CancellationToken;
+        string wav = Path.Combine(TestPaths.Fixtures, "speech16k.wav");
+
+        // "Discord": grava o microfone virtual
+        var rec = new List<float>();
+        var recLock = new object();
+#pragma warning disable CS0618
+        using var cap = new NAudio.CoreAudioApi.WasapiCapture(AudioDevices.Open(cableOut!.Id, capture: true), true, 20);
+#pragma warning restore CS0618
+        int recRate = cap.WaveFormat.SampleRate;
+        var tmp = new float[recRate];
+        cap.DataAvailable += (_, e) =>
+        {
+            int n = AudioDevices.ToMono(e.BufferSpan.Slice(0, e.BytesRecorded), cap.WaveFormat, tmp);
+            lock (recLock) rec.AddRange(tmp.AsSpan(0, n).ToArray());
+        };
+        var clock = System.Diagnostics.Stopwatch.StartNew();
+        cap.StartRecording();
+        double tRec = clock.Elapsed.TotalSeconds;
+
+        using var eng = new AudioEngine();
+        var lib = new Voxium.Core.Voices.VoiceLibrary(Path.Combine(TestPaths.Models, "voices"));
+        double tFeed = clock.Elapsed.TotalSeconds;
+        eng.Start(new EngineOptions
+        {
+            ModelsDir = TestPaths.Models, Threads = 6, InputFile = wav, OutputDeviceId = cableIn!.Id,
+            Streaming = StreamingConfig.ForProfile(LatencyProfile.Balanced),
+        });
+        await eng.SelectVoiceAsync(lib.Entries().First());
+        var src48 = SoundLoader.Load48kMono(wav);
+        double periodSec = (src48.Length + 48000) / 48000.0;
+        // espera a 2ª repetição completa (a 1ª pode começar em bypass enquanto a voz carrega) + folga de latência
+        await Task.Delay(TimeSpan.FromSeconds(tFeed - clock.Elapsed.TotalSeconds + 2 * periodSec + 1.5), ct);
+        cap.StopRecording();
+        var m = eng.Pipeline!.Metrics;
+        double estimated = eng.EstimatedLatencyMs(m), queueMs = eng.OutputQueueMs;
+        long underruns = eng.OutputUnderruns;
+        eng.Stop();
+        float[] y; lock (recLock) y = rec.ToArray();
+
+        // envelopes de energia a 100 quadros/s na linha do tempo do gravador
+        int hop = recRate / 100, frames = y.Length / hop;
+        var envRec = new double[frames]; var envIn = new double[frames];
+        for (int k = 0; k < frames; k++)
+        {
+            double s = 0; for (int i = 0; i < hop; i++) { double v = y[k * hop + i]; s += v * v; }
+            envRec[k] = Math.Sqrt(s / hop);
+            double tIn = tRec + k / 100.0 - tFeed;
+            if (tIn < 0) continue;
+            double tp = tIn % periodSec;
+            int idx = (int)(tp * 48000);
+            double si = 0; int cnt = 0;
+            for (int i = idx; i < Math.Min(idx + 480, src48.Length); i++) { si += src48[i] * src48[i]; cnt++; }
+            envIn[k] = cnt > 0 ? Math.Sqrt(si / cnt) : 0;
+        }
+        // correlação só na 2ª repetição (voz já carregada): procura o atraso de 0 a 1,5 s
+        int k0 = (int)((tFeed - tRec + periodSec) * 100), k1 = Math.Min(frames, (int)((tFeed - tRec + 2 * periodSec) * 100));
+        int bestLag = 0; double best = double.MinValue;
+        for (int lag = 0; lag <= 150; lag++)
+        {
+            double c = Corr(envRec, envIn, k0, k1, lag);
+            if (c > best) { best = c; bestLag = lag; }
+        }
+        double latencyMs = bestLag * 10;
+
+        // F0 da voz recebida (2ª repetição, alinhada pelo atraso medido) vs. entrada
+        int a = (k0 + bestLag) * hop, b = Math.Min(y.Length, (k1 + bestLag) * hop);
+        var seg16 = Voxium.Core.Dsp.Resampler.ResampleAll(y.AsSpan(a, b - a).ToArray(), recRate, 16000);
+        var (in16, _) = Voxium.Core.Audio.WavFile.ReadMono(wav);
+        double f0Out = MedianF0(seg16), f0In = MedianF0(in16);
+        double cents = 1200 * Math.Log2(f0Out / f0In);
+        double levelDb = 20 * Math.Log10(Math.Sqrt(y.AsSpan(a, b - a).ToArray().Average(v => (double)v * v)) + 1e-12);
+
+        TestContext.Current.SendDiagnosticMessage(
+            $"cabo: {cableIn.Name} → {cableOut.Name} | nível {levelDb:F1} dBFS | F0 entrada {f0In:F1} Hz, recebida {f0Out:F1} Hz ({cents:+0;-0} cents) | " +
+            $"atraso ponta a ponta medido {latencyMs:F0} ms (correlação {best:F2}), estimado pelo app {estimated:F0} ms (fila {queueMs:F0} ms) | " +
+            $"blocos {m.Blocks} atrasados {m.LateBlocks} | underruns {underruns}");
+
+        Assert.True(levelDb > -40, $"sinal fraco no microfone virtual: {levelDb:F1} dBFS");
+        Assert.True(best > 0.5, $"voz recebida não acompanha a entrada (correlação {best:F2})");
+        Assert.InRange(latencyMs, 100, 1000);
+        Assert.True(Math.Abs(cents) < 100, $"tom recebido difere {cents:F0} cents");
+        // porta de ruído ligada (padrão): blocos silenciosos não podem antecipar a saída e esvaziar a fila
+        // (antes da correção: 11–15 cortes em ~24 s; restam só os do aquecimento/carga da voz)
+        Assert.True(underruns <= 5, $"cortes na saída: {underruns}");
+        // a latência exibida ao usuário não pode subestimar a real em mais que ~150 ms (cabo + captura não entram)
+        Assert.True(estimated > latencyMs - 150, $"estimativa {estimated:F0} ms subestima a medida {latencyMs:F0} ms");
+    }
+
+    private static double Corr(double[] x, double[] r, int k0, int k1, int lag)
+    {
+        int n = 0; double sx = 0, sr = 0, sxx = 0, srr = 0, sxr = 0;
+        for (int k = k0; k < k1 && k + lag < x.Length; k++)
+        {
+            double u = x[k + lag], v = r[k];
+            sx += u; sr += v; sxx += u * u; srr += v * v; sxr += u * v; n++;
+        }
+        if (n < 10) return double.MinValue;
+        double cov = sxr - sx * sr / n, vx = sxx - sx * sx / n, vr = srr - sr * sr / n;
+        return vx <= 0 || vr <= 0 ? 0 : cov / Math.Sqrt(vx * vr);
+    }
+
+    private static double MedianF0(float[] x16)
+    {
+        var yin = new Voxium.Core.Dsp.Yin();
+        var f0 = new float[yin.FrameCount(x16.Length)];
+        yin.Compute(x16, f0);
+        var v = f0.Where(f => f > 0).OrderBy(f => f).ToArray();
+        return v.Length == 0 ? double.NaN : v[v.Length / 2];
+    }
+}
