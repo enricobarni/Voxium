@@ -441,7 +441,7 @@ public sealed class MainViewModel : ObservableObject, IDisposable
         var m = p.Metrics;
         InputLevel = Math.Max(-60, m.InputLevelDb);
         OutputLevel = Math.Max(-60, m.OutputLevelDb);
-        LatencyText = m.Converting ? $"{m.AlgorithmicLatencyMs + m.InferenceP95Ms + _engine.DeviceLatencyMs:F0} ms" : "bypass";
+        LatencyText = m.Converting ? $"{_engine.EstimatedLatencyMs(m):F0} ms" : "bypass";
         LoadText = m.Converting ? $"{m.Rtf:P0} do tempo real" : "—";
         Raise(nameof(BackendName));
         // push-to-talk: só transmite com a tecla pressionada

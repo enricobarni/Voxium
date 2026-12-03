@@ -42,7 +42,7 @@ public static class Program
         voxium-cli <comando> [opções]
           bench    [--backend cpu|dml] [--threads N] [--profile low|balanced|quality] [--block ms] [--f0 rmvpe|yin] [--seconds s] [--in arquivo.wav]
           devices  lista dispositivos de entrada/saída (marca cabos virtuais)
-          live     [--input id] [--output id] [--monitor id] [--seconds s] [--record arquivo.wav] [--mute] [--pitch st] [--profile ...]
+          live     [--input id | --input-file fala.wav] [--output id] [--monitor id] [--seconds s] [--record arquivo.wav] [--mute] [--pitch st] [--profile ...]
           selftest verifica modelos, inferência e dispositivos
           convert  --in entrada.wav --out saida.wav [--voice id] [--speaker n] [--pitch st] [--backend cpu|dml] [--profile ...] [--f0 ...]
         opções comuns: --models <pasta>  (padrão: ./models ao lado do executável ou na raiz do repositório)
@@ -188,6 +188,7 @@ public static class Program
             InputDeviceId = o.Get("input"), OutputDeviceId = o.Get("output"), MonitorDeviceId = o.Get("monitor"),
             ModelsDir = models, Backend = Factory(o).Backend, Threads = Factory(o).Threads, Streaming = cfg,
             F0 = o.Get("f0") == "yin" ? F0Method.Yin : F0Method.Rmvpe, MuteOutput = o.Get("mute") != null,
+            InputFile = o.Get("input-file"),
         });
         var voice = Voice(models, o);
         eng.SelectVoiceAsync(new VoiceEntry(voice, voice.SpeakerId, voice.Name)).GetAwaiter().GetResult();
@@ -202,11 +203,11 @@ public static class Program
         {
             Thread.Sleep(1000);
             var m = eng.Pipeline.Metrics;
-            Console.WriteLine($"t={s + 1,3}s entrada {m.InputLevelDb,6:F1} dB saida {m.OutputLevelDb,6:F1} dB | blocos {m.Blocks} silenciosos {m.SkippedSilentBlocks} atrasados {m.LateBlocks} | inferencia p95 {m.InferenceP95Ms:F0} ms | buffer saida {m.OutputBufferMs:F0} ms | underruns {eng.OutputUnderruns}");
+            Console.WriteLine($"t={s + 1,3}s entrada {m.InputLevelDb,6:F1} dB saida {m.OutputLevelDb,6:F1} dB | blocos {m.Blocks} silenciosos {m.SkippedSilentBlocks} atrasados {m.LateBlocks} | inferencia p95 {m.InferenceP95Ms:F0} ms | fila saida {eng.OutputQueueMs:F0} ms | underruns {eng.OutputUnderruns}");
         }
         var dur = eng.Pipeline.StopRecording();
         var fm = eng.Pipeline.Metrics;
-        Console.WriteLine($"latencia estimada ponta a ponta: {fm.AlgorithmicLatencyMs + fm.InferenceP95Ms + eng.DeviceLatencyMs:F0} ms (algoritmica {fm.AlgorithmicLatencyMs:F0} + inferencia p95 {fm.InferenceP95Ms:F0} + dispositivos {eng.DeviceLatencyMs:F0})");
+        Console.WriteLine($"latencia estimada ponta a ponta: {eng.EstimatedLatencyMs(fm):F0} ms (algoritmica {fm.AlgorithmicLatencyMs:F0} + inferencia p95 {fm.InferenceP95Ms:F0} + fila de saida {eng.OutputQueueMs:F0} + dispositivos {eng.DeviceLatencyMs:F0})");
         if (dur > TimeSpan.Zero) Console.WriteLine($"gravado: {o.Get("record")} ({dur.TotalSeconds:F1} s)");
         return eng.State == EngineState.Running && fm.Blocks > 0 && eng.Pipeline.LastError == null ? 0 : 4;
     }

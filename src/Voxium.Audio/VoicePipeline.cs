@@ -51,6 +51,7 @@ public sealed class VoicePipeline : IDisposable
     private float _talk = 1f;
     private int _blockMs;
     private readonly List<double> _recentMs = new();
+    private readonly List<double> _voicedMs = new(); // tempos de blocos com inferência (para o atraso constante)
     private readonly List<(float[] data, int pos, bool monitorOnly)> _sounds = new();
     private readonly ConcurrentQueue<(float[] data, bool monitorOnly)> _newSoundsEx = new();
     private volatile bool _stopSounds;
@@ -152,6 +153,13 @@ public sealed class VoicePipeline : IDisposable
         if (_conv != null) _blockMs = _conv.Config.BlockMs;
     }
 
+    private double HoldMs()
+    {
+        if (_voicedMs.Count == 0) return 0;
+        var s = _voicedMs.OrderBy(v => v).ToArray();
+        return Math.Min(s[(int)(s.Length * 0.95)], _blockMs * 0.9);
+    }
+
     private void UpdateEffects()
     {
         var e = Effects;
@@ -187,8 +195,22 @@ public sealed class VoicePipeline : IDisposable
             var wet = new float[conv.OutputBlockSamples];
             if (converting || _wasConverting)
             {
-                if (voiced) conv.Process(blk16, wet);
-                else { conv.PushSilence(blk16, wet); _skipped++; }
+                if (voiced)
+                {
+                    conv.Process(blk16, wet);
+                    _voicedMs.Add(sw.Elapsed.TotalMilliseconds);
+                    if (_voicedMs.Count > 20) _voicedMs.RemoveAt(0);
+                }
+                else
+                {
+                    conv.PushSilence(blk16, wet); _skipped++;
+                    // Atraso constante: um bloco com voz sai ~1 inferência depois do fim do bloco; se o silencioso
+                    // saísse na hora, na volta da fala o intervalo entre saídas seria bloco + inferência e a fila
+                    // esvaziaria (corte audível). Segura até o p95 recente das inferências — espera, sem custo de CPU.
+                    double hold = HoldMs();
+                    double left = hold - sw.Elapsed.TotalMilliseconds;
+                    if (left > 1) Thread.Sleep(TimeSpan.FromMilliseconds(left));
+                }
             }
             else conv.PushSilence(blk16, wet); // mantém o contexto atualizado mesmo em bypass
             int n = Math.Min(out48.Length, wet.Length);

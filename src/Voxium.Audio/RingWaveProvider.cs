@@ -17,6 +17,9 @@ public sealed class RingWaveProvider : IWaveProvider
     /// <summary>Fila máxima (quadros) antes de descartar o excesso mais antigo; 0 = sem limite.</summary>
     public int MaxQueuedFrames { get; init; }
     public long DroppedFrames { get; private set; }
+    /// <summary>Menor ocupação da fila (quadros) na última janela de ~1 s: é o atraso que a fila soma ao áudio.</summary>
+    public int QueueFloorFrames => Volatile.Read(ref _floor);
+    private int _floor, _winMin = int.MaxValue, _winFrames;
     private bool _playing;
 
     public RingWaveProvider(RingBuffer ring, int sampleRate, int channels)
@@ -37,6 +40,11 @@ public sealed class RingWaveProvider : IWaveProvider
             int excess = _ring.Count - (MaxQueuedFrames + frames);
             if (excess > 0) DroppedFrames += _ring.Skip(excess); // consumidor: seguro no anel SPSC
         }
+        // piso da fila (antes de consumir), renovado a cada ~1 s de áudio entregue
+        int q = _ring.Count;
+        if (q < _winMin) _winMin = q;
+        _winFrames += frames;
+        if (_winFrames >= WaveFormat.SampleRate) { Volatile.Write(ref _floor, _winMin); _winMin = int.MaxValue; _winFrames = 0; }
         // Pré-buffer: só toca quando há um colchão acumulado; após underrun, volta a acumular.
         if (_playing || _ring.Count >= frames + PrebufferFrames)
         {
