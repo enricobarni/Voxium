@@ -35,7 +35,9 @@ Projeto independente, escrito do zero a partir de uma investigação documentada
 1. Instale o cabo virtual e abra o Voxium.
 2. **Configurações → Áudio**: microfone = seu microfone; saída = `CABLE Input`.
    Sem cabo virtual e sem saída escolhida, a saída fica muda para evitar microfonia.
-3. No Discord/OBS/jogo, escolha `CABLE Output` como microfone.
+3. No Discord/OBS/jogo, escolha `CABLE Output` como microfone. No Discord: Configurações → Voz e vídeo →
+   Dispositivo de entrada = `CABLE Output (VB-Audio Virtual Cable)`; desative "Supressão de ruído" do Discord
+   (ela pode atenuar a voz sintetizada) e use "Vamos verificar" para ouvir o resultado.
 4. **Vozes**: clique numa voz. O botão redondo na barra inferior liga/desliga a conversão (atalho `Ctrl+Alt+V`).
    O som de confirmação toca só no monitor (fone), nunca no microfone virtual.
 5. **Efeitos**: tom (±12 semitons), ganhos, graves/agudos, reverberação, porta de ruído, ouvir a si mesmo.
@@ -44,8 +46,9 @@ Projeto independente, escrito do zero a partir de uma investigação documentada
 8. **Apertar para falar**: defina uma tecla em Configurações → Atalhos; vazio = sempre transmitindo. A abertura e o
    fechamento acompanham o bloco de áudio (até ~1 bloco de atraso): aperte um instante antes de falar.
 
-Perfis de latência: *Baixa* (bloco 200 ms), *Equilibrado* (300 ms), *Qualidade* (500 ms). A latência total exibida
-soma bloco + janelas de contexto/crossfade + inferência + dispositivos (~470 ms no perfil Equilibrado nesta
+Perfis de latência: *Baixa* (bloco 200 ms), *Equilibrado* (300 ms), *Qualidade* (500 ms). A latência exibida
+soma bloco + janelas de contexto/crossfade + inferência + fila de saída medida + dispositivos (~690 ms no perfil
+Equilibrado; medido pelo cabo virtual: ~720 ms, ver `BENCHMARKS.md`) nesta
 máquina de referência). *YIN* reduz o custo de F0 (~25 ms → ~3 ms por bloco) com menos precisão que RMVPE.
 
 ### Vozes
@@ -79,8 +82,10 @@ Estrutura: `src/Voxium.Core` (DSP, WAV, vozes, configurações) · `src/Voxium.I
 
 - Sem driver de microfone virtual próprio: depende de um cabo virtual de terceiros (o original instala um driver de
   kernel; assinar um driver exige certificado EV, fora do escopo).
-- Latência total ~0,45–0,6 s (RVC por blocos); o original não pôde ser medido para comparação (não instalado).
-- Não testado ainda com cabo virtual real, Discord ou OBS nesta máquina (nenhum cabo instalado) — ver `TEST_REPORT.md`.
+- Latência real ~0,72 s no perfil Equilibrado (~0,55–0,6 s esperado em Baixa latência + YIN), medida pelo cabo virtual; inerente ao
+  RVC por blocos. O original não pôde ser medido para comparação (não instalado).
+- Testado com VB-CABLE e OBS Studio (gravação real contém a voz convertida); Discord verificado só no nível do
+  dispositivo (mesmo endpoint), não pela interface do Discord — ver `TEST_REPORT.md`.
 - Sem índice de recuperação (FAISS), treino de vozes, transcrição, contas, loja ou comunidade.
 - Interface só em português; UI renderizada por software (o modo GPU do WPF mostrou janela branca na máquina de
   teste; `Voxium.exe --gpu-ui` reativa).

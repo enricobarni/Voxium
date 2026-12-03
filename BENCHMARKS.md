@@ -28,19 +28,32 @@ Com o padrão do ORT (threads ociosas em espera ativa), três sessões em sequê
 p95 **778 ms**, CPU 94 %. Com `session.intra_op.allow_spinning = 0` e `inter_op.allow_spinning = 0`
 (`OrtSessionFactory.cs`): p95 **208 ms**, CPU 36 % — medido no mesmo bloco de 300 ms.
 
-## Latência ponta a ponta (estimada)
+## Latência ponta a ponta — medida pelo microfone virtual
 
-`latência = bloco + crossfade + busca SOLA (algorítmica) + inferência p95 + buffers de dispositivo (~110 ms)`
+Medição real com VB-CABLE 4.6 (instalado em 2026-12-03): o Voxium toca a fala de referência convertida em
+`CABLE Input`; um gravador captura `CABLE Output` (o mesmo endpoint WASAPI que Discord/OBS leem). O atraso é o pico
+da correlação cruzada entre os envelopes de energia da entrada e do sinal recebido (teste
+`VirtualCableEndToEndTests`, perfil Equilibrado, CPU 6 threads, porta de ruído ligada).
 
-| Perfil | Algorítmica | Inferência p95 | Dispositivos | Total |
+| Versão | Atraso medido | Estimativa exibida no app | Cortes (underruns) em ~24 s | Tom recebido |
 |---|---|---|---|---|
-| Baixa latência + YIN | 250 ms | 154 ms | ~110 ms | ~514 ms |
-| Equilibrado (padrão) | 360 ms | 200 ms | ~110 ms | ~670 ms (pior caso) |
-| Equilibrado, medido ao vivo no app | 360 ms | — | — | **470 ms** exibido |
+| v0.1.0 (fila até 1,5 bloco; silêncio entregue na hora) | **900 ms** | 470 ms (subestimava: ignorava a fila) | 12 | +2 cents |
+| + fila até 1 bloco + 80 ms | 750–760 ms | 641–644 ms | 11–15 | +6 a +9 cents |
+| + atraso constante nos blocos silenciosos | 790–800 ms¹ | 665–690 ms | 1–2 | 0 a +3 cents |
+| + t0 da medição corrigido (atual; 3 execuções) | **710–730 ms** | 644–689 ms | 2 no aquecimento, **0–1 em regime** | +3 a +4 cents |
 
-Medição ao vivo (`voxium-cli live`, microfone real): 31 blocos sem atraso acumulado, latência estimada 471 ms com
-porta de ruído (blocos silenciosos pulam a inferência) e 629 ms sem porta. A latência acústica real (boca → Discord)
-não foi medida: exige cabo virtual e loopback físico.
+Composição atual: bloco 300 + janelas 60 (algorítmica 360) + inferência ~210 + fila de saída 40–70 + buffers
+WASAPI 60 ≈ 650–690 ms estimados; os 40–70 ms restantes são do lado de quem recebe (buffer do cabo e da captura) e
+não são visíveis ao Voxium.
+
+¹ As linhas anteriores mediam o atraso a partir da chamada `Start` (que inclui abrir os dispositivos, ~80 ms);
+a revisão independente apontou o viés e o teste passou a usar o instante do primeiro quadro entregue. As diferenças
+entre versões continuam válidas (mesmo viés em todas), os valores absolutos corretos são os da última linha. Perfil Baixa latência + YIN reduz ~150 ms.
+
+Descoberta da medição: com a porta de ruído ligada, blocos silenciosos (sem inferência) saíam ~200 ms antes dos
+blocos com voz; na volta da fala a fila esvaziava e o áudio cortava (21 cortes em 40 s com fala intercalada).
+Correção: blocos silenciosos são entregues com o mesmo atraso (p95 recente da inferência) — 21 → 4 cortes em 40 s,
+todos no aquecimento.
 
 ## Inicialização
 
@@ -85,5 +98,5 @@ Todos os números de CPU acima já são de uma máquina sem GPU dedicada; o Voxi
 ## Não medido
 
 - Comparação com o aplicativo original (não instalado; não executamos componentes protegidos).
-- Discord/OBS com cabo virtual (nenhum cabo instalado; instalar driver exige autorização do usuário).
+- Discord (verificação manual pelo usuário: sem ferramenta de controle de tela na sessão; ver README).
 - GPUs NVIDIA/AMD dedicadas.
