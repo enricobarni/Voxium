@@ -41,4 +41,10 @@ Cada marco termina com testes executados e evidências em `TEST_REPORT.md`/`BENC
 3. Treino local de vozes (substitui a clonagem em nuvem do original).
 4. Transcrição local (whisper) — equivalente a `IVoiceTranscribe`.
 5. Migração DirectML → Windows ML; quantização INT8/FP16 com medição de qualidade.
-6. Janela flutuante, mais idiomas, tema claro, iniciar com o Windows.
+6. Janela flutuante, mais idiomas, tema claro, iniciar com o Windows, filtro por tag, atalhos para trocar de voz.
+7. Migrar `WasapiCapture`/`WasapiOut` (obsoletos no NAudio 3) para `WasapiRecorder`/`WasapiPlayer`.
+8. AGC e supressão de ruído espectral; assistente de primeira execução para o cabo virtual.
+9. Investigar a janela branca no modo de renderização por GPU do WPF (Intel UHD) para reativar a aceleração.
+
+## Estado em 2026-12-03 (v0.1)
+M0–M7 concluídos, salvo o teste com cabo virtual/Discord/OBS (sem driver instalado nesta máquina) — ver `TEST_REPORT.md`.

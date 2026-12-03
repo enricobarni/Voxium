@@ -10,7 +10,7 @@ original (Dubbing AI / HALO INTERACTIVE PTE. LTD.) é incluído ou redistribuíd
 | .NET Runtime / WPF | 10.0 | MIT | runtime e UI (self-contained) |
 | Microsoft.ML.OnnxRuntime.DirectML | 1.24.4 | MIT | inferência CPU/GPU |
 | DirectML.dll (redistribuível) | via pacote acima | Microsoft DirectML redistributable license | aceleração GPU |
-| NAudio / NAudio.Wasapi | 2.x/3.x | MIT | WASAPI captura/render, leitura de MP3/WAV |
+| NAudio (NAudio.Wasapi, NAudio.Core) | 3.3.0 | MIT | WASAPI captura/render, leitura de MP3/WAV |
 
 ## Modelos (distribuídos em `models/`)
 
