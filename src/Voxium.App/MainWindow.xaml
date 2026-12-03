@@ -1,0 +1,431 @@
+<Window x:Class="Voxium.App.MainWindow"
+        xmlns="http://schemas.microsoft.com/winfx/2006/xaml/presentation"
+        xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
+        xmlns:local="clr-namespace:Voxium.App"
+        Title="Voxium" Width="1120" Height="720" MinWidth="900" MinHeight="580"
+        Background="{StaticResource Bg}" Foreground="{StaticResource Text}"
+        FontFamily="{StaticResource UiFont}" FontSize="13"
+        WindowStartupLocation="CenterScreen" Icon="Assets/voxium.ico">
+    <Window.Resources>
+        <BooleanToVisibilityConverter x:Key="BoolVis" />
+        <local:HueBrushConverter x:Key="HueBrush" />
+        <local:InverseBoolVisConverter x:Key="InvVis" />
+
+        <Style x:Key="Section" TargetType="Border">
+            <Setter Property="Background" Value="{StaticResource Card}" />
+            <Setter Property="CornerRadius" Value="12" />
+            <Setter Property="Padding" Value="18" />
+            <Setter Property="Margin" Value="0,0,0,14" />
+        </Style>
+        <Style x:Key="Row" TargetType="Grid">
+            <Setter Property="Margin" Value="0,6" />
+        </Style>
+    </Window.Resources>
+
+    <Grid>
+        <Grid.ColumnDefinitions>
+            <ColumnDefinition Width="220" />
+            <ColumnDefinition Width="*" />
+        </Grid.ColumnDefinitions>
+        <Grid.RowDefinitions>
+            <RowDefinition Height="*" />
+            <RowDefinition Height="Auto" />
+        </Grid.RowDefinitions>
+
+        <!-- barra lateral -->
+        <Border Grid.Column="0" Grid.Row="0" Background="{StaticResource Panel}">
+            <DockPanel Margin="16,20,16,16">
+                <StackPanel DockPanel.Dock="Top" Orientation="Horizontal" Margin="4,0,0,26">
+                    <Image Source="Assets/voxium-256.png" Width="30" Height="30" />
+                    <TextBlock Text="Voxium" FontFamily="{StaticResource DisplayFont}" FontSize="22" FontWeight="SemiBold"
+                               Margin="10,0,0,0" VerticalAlignment="Center" />
+                </StackPanel>
+                <StackPanel DockPanel.Dock="Top">
+                    <RadioButton x:Name="NavVoices" Style="{StaticResource NavItem}" Content="Vozes" Tag="&#xE720;" IsChecked="True" Checked="Nav_Checked" />
+                    <RadioButton x:Name="NavSounds" Style="{StaticResource NavItem}" Content="Soundboard" Tag="&#xE8D6;" Checked="Nav_Checked" />
+                    <RadioButton x:Name="NavFx" Style="{StaticResource NavItem}" Content="Efeitos" Tag="&#xE9E9;" Checked="Nav_Checked" />
+                    <RadioButton x:Name="NavSettings" Style="{StaticResource NavItem}" Content="Configurações" Tag="&#xE713;" Checked="Nav_Checked" />
+                </StackPanel>
+                <StackPanel DockPanel.Dock="Bottom" VerticalAlignment="Bottom">
+                    <TextBlock Text="VOZ ATUAL" Style="{StaticResource Label}" />
+                    <TextBlock Text="{Binding CurrentVoice}" FontSize="15" FontWeight="SemiBold" TextTrimming="CharacterEllipsis" Margin="0,4,0,0" />
+                    <TextBlock Text="{Binding BackendName, StringFormat=Inferência: {0}}" Foreground="{StaticResource Muted}" Margin="0,4,0,0" />
+                </StackPanel>
+            </DockPanel>
+        </Border>
+
+        <!-- conteúdo -->
+        <Grid Grid.Column="1" Grid.Row="0" Margin="28,22,28,10">
+            <!-- VOZES -->
+            <DockPanel x:Name="PageVoices">
+                <Grid DockPanel.Dock="Top" Margin="0,0,0,16">
+                    <StackPanel>
+                        <TextBlock Text="Vozes" Style="{StaticResource H1}" />
+                        <TextBlock Style="{StaticResource Sub}">
+                            <Run Text="{Binding VoiceCount, Mode=OneWay}" /><Run Text=" vozes instaladas · clique para usar" />
+                        </TextBlock>
+                    </StackPanel>
+                    <StackPanel Orientation="Horizontal" HorizontalAlignment="Right" VerticalAlignment="Center">
+                        <TextBox Width="220" Text="{Binding Search, UpdateSourceTrigger=PropertyChanged}" Tag="Buscar voz…" Margin="0,0,10,0" VerticalAlignment="Center" Height="38" />
+                        <Button Style="{StaticResource BaseButton}" Content="Importar modelo…" Command="{Binding ImportVoiceCommand}" VerticalAlignment="Center" />
+                    </StackPanel>
+                </Grid>
+                <ScrollViewer VerticalScrollBarVisibility="Auto">
+                    <ItemsControl ItemsSource="{Binding VoicesView}">
+                        <ItemsControl.ItemsPanel>
+                            <ItemsPanelTemplate><WrapPanel /></ItemsPanelTemplate>
+                        </ItemsControl.ItemsPanel>
+                        <ItemsControl.ItemTemplate>
+                            <DataTemplate DataType="{x:Type local:VoiceCardVm}">
+                                <Button Command="{Binding DataContext.SelectVoiceCommand, RelativeSource={RelativeSource AncestorType=Window}}"
+                                        CommandParameter="{Binding}" Width="196" Height="150" Margin="0,0,14,14" Cursor="Hand">
+                                    <Button.Template>
+                                        <ControlTemplate TargetType="Button">
+                                            <Border x:Name="B" Background="{StaticResource Card}" CornerRadius="14" Padding="16"
+                                                    BorderThickness="2" BorderBrush="Transparent">
+                                                <StackPanel>
+                                                    <Border Width="52" Height="52" CornerRadius="26" HorizontalAlignment="Left"
+                                                            Background="{Binding Hue, Converter={StaticResource HueBrush}}">
+                                                        <TextBlock Text="{Binding Initials}" FontSize="18" FontWeight="Bold" Foreground="#0F1115"
+                                                                   HorizontalAlignment="Center" VerticalAlignment="Center" />
+                                                    </Border>
+                                                    <TextBlock Text="{Binding Name}" FontSize="15" FontWeight="SemiBold" Margin="0,14,0,2" TextTrimming="CharacterEllipsis" />
+                                                    <TextBlock Text="{Binding Subtitle}" Foreground="{StaticResource Muted}" FontSize="11.5" TextTrimming="CharacterEllipsis" />
+                                                </StackPanel>
+                                            </Border>
+                                            <ControlTemplate.Triggers>
+                                                <Trigger Property="IsMouseOver" Value="True">
+                                                    <Setter TargetName="B" Property="Background" Value="{StaticResource CardHover}" />
+                                                </Trigger>
+                                                <DataTrigger Binding="{Binding IsSelected}" Value="True">
+                                                    <Setter TargetName="B" Property="BorderBrush" Value="{StaticResource Aurora}" />
+                                                </DataTrigger>
+                                            </ControlTemplate.Triggers>
+                                        </ControlTemplate>
+                                    </Button.Template>
+                                </Button>
+                            </DataTemplate>
+                        </ItemsControl.ItemTemplate>
+                    </ItemsControl>
+                </ScrollViewer>
+            </DockPanel>
+
+            <!-- SOUNDBOARD -->
+            <DockPanel x:Name="PageSounds" Visibility="Collapsed">
+                <Grid DockPanel.Dock="Top" Margin="0,0,0,16">
+                    <StackPanel>
+                        <TextBlock Text="Soundboard" Style="{StaticResource H1}" />
+                        <TextBlock Text="Sons tocados no microfone virtual junto com a sua voz. Atalhos globais funcionam com o jogo em foco." Style="{StaticResource Sub}" />
+                    </StackPanel>
+                    <StackPanel Orientation="Horizontal" HorizontalAlignment="Right" VerticalAlignment="Center">
+                        <Button Style="{StaticResource BaseButton}" Content="Parar sons" Command="{Binding StopSoundsCommand}" Margin="0,0,10,0" />
+                        <Button Style="{StaticResource AccentButton}" Content="Adicionar sons…" Command="{Binding AddSoundCommand}" />
+                    </StackPanel>
+                </Grid>
+                <Grid DockPanel.Dock="Bottom" Margin="0,10,0,0">
+                    <Grid.ColumnDefinitions><ColumnDefinition Width="Auto" /><ColumnDefinition Width="260" /><ColumnDefinition Width="Auto" /></Grid.ColumnDefinitions>
+                    <TextBlock Text="Volume dos sons" VerticalAlignment="Center" Margin="0,0,12,0" />
+                    <Slider Grid.Column="1" Minimum="0" Maximum="150" Value="{Binding SoundboardVolume}" />
+                    <TextBlock Grid.Column="2" Text="{Binding SoundboardVolume, StringFormat={}{0:F0}%}" Margin="12,0,0,0" VerticalAlignment="Center" Foreground="{StaticResource Muted}" />
+                </Grid>
+                <ScrollViewer VerticalScrollBarVisibility="Auto">
+                    <Grid>
+                        <TextBlock Text="Nenhum som ainda. Adicione arquivos WAV, MP3 ou M4A." Foreground="{StaticResource Muted}"
+                                   HorizontalAlignment="Center" Margin="0,60,0,0">
+                            <TextBlock.Style>
+                                <Style TargetType="TextBlock">
+                                    <Setter Property="Visibility" Value="Collapsed" />
+                                    <Style.Triggers>
+                                        <DataTrigger Binding="{Binding Sounds.Count}" Value="0"><Setter Property="Visibility" Value="Visible" /></DataTrigger>
+                                    </Style.Triggers>
+                                </Style>
+                            </TextBlock.Style>
+                        </TextBlock>
+                        <ItemsControl ItemsSource="{Binding Sounds}">
+                            <ItemsControl.ItemsPanel><ItemsPanelTemplate><WrapPanel /></ItemsPanelTemplate></ItemsControl.ItemsPanel>
+                            <ItemsControl.ItemTemplate>
+                                <DataTemplate DataType="{x:Type local:SoundVm}">
+                                    <Border Background="{StaticResource Card}" CornerRadius="12" Width="196" Margin="0,0,14,14" Padding="14">
+                                        <StackPanel>
+                                            <TextBlock Text="{Binding Name}" FontWeight="SemiBold" FontSize="14" TextTrimming="CharacterEllipsis" />
+                                            <TextBlock Text="{Binding Hotkey}" Foreground="{StaticResource Muted}" FontSize="11.5" Margin="0,2,0,10" />
+                                            <StackPanel Orientation="Horizontal">
+                                                <Button Style="{StaticResource AccentButton}" Content="▶ Tocar" Padding="14,6"
+                                                        Command="{Binding DataContext.PlaySoundCommand, RelativeSource={RelativeSource AncestorType=Window}}" CommandParameter="{Binding}" />
+                                                <Button Style="{StaticResource IconButton}" Content="&#xE74D;" ToolTip="Remover" Margin="8,0,0,0"
+                                                        Command="{Binding DataContext.RemoveSoundCommand, RelativeSource={RelativeSource AncestorType=Window}}" CommandParameter="{Binding}" />
+                                            </StackPanel>
+                                        </StackPanel>
+                                    </Border>
+                                </DataTemplate>
+                            </ItemsControl.ItemTemplate>
+                        </ItemsControl>
+                    </Grid>
+                </ScrollViewer>
+            </DockPanel>
+
+            <!-- EFEITOS -->
+            <DockPanel x:Name="PageFx" Visibility="Collapsed">
+                <StackPanel DockPanel.Dock="Top" Margin="0,0,0,16">
+                    <TextBlock Text="Efeitos" Style="{StaticResource H1}" />
+                    <TextBlock Text="Ajustes aplicados em tempo real à voz convertida." Style="{StaticResource Sub}" />
+                </StackPanel>
+                <ScrollViewer VerticalScrollBarVisibility="Auto">
+                    <StackPanel>
+                        <Border Style="{StaticResource Section}">
+                            <StackPanel>
+                                <TextBlock Text="VOZ" Style="{StaticResource Label}" />
+                                <Grid Style="{StaticResource Row}">
+                                    <Grid.ColumnDefinitions><ColumnDefinition Width="180" /><ColumnDefinition /><ColumnDefinition Width="80" /></Grid.ColumnDefinitions>
+                                    <TextBlock Text="Tom (semitons)" VerticalAlignment="Center" />
+                                    <Slider Grid.Column="1" Minimum="-12" Maximum="12" TickFrequency="1" IsSnapToTickEnabled="True" Value="{Binding Pitch}" />
+                                    <TextBlock Grid.Column="2" Text="{Binding Pitch, StringFormat={}{0:+0;-0;0}}" HorizontalAlignment="Right" VerticalAlignment="Center" />
+                                </Grid>
+                                <Grid Style="{StaticResource Row}">
+                                    <Grid.ColumnDefinitions><ColumnDefinition Width="180" /><ColumnDefinition /><ColumnDefinition Width="80" /></Grid.ColumnDefinitions>
+                                    <TextBlock Text="Ganho de entrada" VerticalAlignment="Center" />
+                                    <Slider Grid.Column="1" Minimum="-12" Maximum="24" Value="{Binding InputGain}" />
+                                    <TextBlock Grid.Column="2" Text="{Binding InputGain, StringFormat={}{0:F1} dB}" HorizontalAlignment="Right" VerticalAlignment="Center" />
+                                </Grid>
+                                <Grid Style="{StaticResource Row}">
+                                    <Grid.ColumnDefinitions><ColumnDefinition Width="180" /><ColumnDefinition /><ColumnDefinition Width="80" /></Grid.ColumnDefinitions>
+                                    <TextBlock Text="Ganho de saída" VerticalAlignment="Center" />
+                                    <Slider Grid.Column="1" Minimum="-24" Maximum="12" Value="{Binding OutputGain}" />
+                                    <TextBlock Grid.Column="2" Text="{Binding OutputGain, StringFormat={}{0:F1} dB}" HorizontalAlignment="Right" VerticalAlignment="Center" />
+                                </Grid>
+                            </StackPanel>
+                        </Border>
+                        <Border Style="{StaticResource Section}">
+                            <StackPanel>
+                                <TextBlock Text="TIMBRE E AMBIENTE" Style="{StaticResource Label}" />
+                                <Grid Style="{StaticResource Row}">
+                                    <Grid.ColumnDefinitions><ColumnDefinition Width="180" /><ColumnDefinition /><ColumnDefinition Width="80" /></Grid.ColumnDefinitions>
+                                    <TextBlock Text="Graves" VerticalAlignment="Center" />
+                                    <Slider Grid.Column="1" Minimum="-12" Maximum="12" Value="{Binding Bass}" />
+                                    <TextBlock Grid.Column="2" Text="{Binding Bass, StringFormat={}{0:F1} dB}" HorizontalAlignment="Right" VerticalAlignment="Center" />
+                                </Grid>
+                                <Grid Style="{StaticResource Row}">
+                                    <Grid.ColumnDefinitions><ColumnDefinition Width="180" /><ColumnDefinition /><ColumnDefinition Width="80" /></Grid.ColumnDefinitions>
+                                    <TextBlock Text="Agudos" VerticalAlignment="Center" />
+                                    <Slider Grid.Column="1" Minimum="-12" Maximum="12" Value="{Binding Treble}" />
+                                    <TextBlock Grid.Column="2" Text="{Binding Treble, StringFormat={}{0:F1} dB}" HorizontalAlignment="Right" VerticalAlignment="Center" />
+                                </Grid>
+                                <Grid Style="{StaticResource Row}">
+                                    <Grid.ColumnDefinitions><ColumnDefinition Width="180" /><ColumnDefinition /><ColumnDefinition Width="80" /></Grid.ColumnDefinitions>
+                                    <TextBlock Text="Reverberação" VerticalAlignment="Center" />
+                                    <Slider Grid.Column="1" Minimum="0" Maximum="100" Value="{Binding Reverb}" />
+                                    <TextBlock Grid.Column="2" Text="{Binding Reverb, StringFormat={}{0:F0}%}" HorizontalAlignment="Right" VerticalAlignment="Center" />
+                                </Grid>
+                            </StackPanel>
+                        </Border>
+                        <Border Style="{StaticResource Section}">
+                            <StackPanel>
+                                <TextBlock Text="RUÍDO E MONITOR" Style="{StaticResource Label}" />
+                                <Grid Style="{StaticResource Row}">
+                                    <Grid.ColumnDefinitions><ColumnDefinition Width="180" /><ColumnDefinition /><ColumnDefinition Width="80" /></Grid.ColumnDefinitions>
+                                    <CheckBox Style="{StaticResource Switch}" Content="Porta de ruído" IsChecked="{Binding NoiseGate}" />
+                                    <Slider Grid.Column="1" Minimum="-70" Maximum="-20" Value="{Binding GateThreshold}" IsEnabled="{Binding NoiseGate}" />
+                                    <TextBlock Grid.Column="2" Text="{Binding GateThreshold, StringFormat={}{0:F0} dB}" HorizontalAlignment="Right" VerticalAlignment="Center" />
+                                </Grid>
+                                <Grid Style="{StaticResource Row}">
+                                    <Grid.ColumnDefinitions><ColumnDefinition Width="180" /><ColumnDefinition /><ColumnDefinition Width="80" /></Grid.ColumnDefinitions>
+                                    <CheckBox Style="{StaticResource Switch}" Content="Ouvir a mim mesmo" IsChecked="{Binding MonitorEnabled}" />
+                                    <Slider Grid.Column="1" Minimum="0" Maximum="100" Value="{Binding MonitorVolume}" IsEnabled="{Binding MonitorEnabled}" />
+                                    <TextBlock Grid.Column="2" Text="{Binding MonitorVolume, StringFormat={}{0:F0}%}" HorizontalAlignment="Right" VerticalAlignment="Center" />
+                                </Grid>
+                            </StackPanel>
+                        </Border>
+                    </StackPanel>
+                </ScrollViewer>
+            </DockPanel>
+
+            <!-- CONFIGURAÇÕES -->
+            <DockPanel x:Name="PageSettings" Visibility="Collapsed">
+                <StackPanel DockPanel.Dock="Top" Margin="0,0,0,16">
+                    <TextBlock Text="Configurações" Style="{StaticResource H1}" />
+                    <TextBlock Text="Dispositivos, desempenho e atalhos." Style="{StaticResource Sub}" />
+                </StackPanel>
+                <ScrollViewer VerticalScrollBarVisibility="Auto">
+                    <StackPanel>
+                        <Border Style="{StaticResource Section}">
+                            <StackPanel>
+                                <Grid>
+                                    <TextBlock Text="ÁUDIO" Style="{StaticResource Label}" />
+                                    <Button Style="{StaticResource BaseButton}" Content="Atualizar dispositivos" Padding="10,4" HorizontalAlignment="Right" Command="{Binding RefreshDevicesCommand}" />
+                                </Grid>
+                                <Grid Style="{StaticResource Row}">
+                                    <Grid.ColumnDefinitions><ColumnDefinition Width="180" /><ColumnDefinition /></Grid.ColumnDefinitions>
+                                    <TextBlock Text="Microfone" VerticalAlignment="Center" />
+                                    <ComboBox Grid.Column="1" ItemsSource="{Binding InputDevices}" SelectedItem="{Binding InputDevice}" DisplayMemberPath="Name" />
+                                </Grid>
+                                <Grid Style="{StaticResource Row}">
+                                    <Grid.ColumnDefinitions><ColumnDefinition Width="180" /><ColumnDefinition /></Grid.ColumnDefinitions>
+                                    <TextBlock Text="Saída (microfone virtual)" VerticalAlignment="Center" />
+                                    <ComboBox Grid.Column="1" ItemsSource="{Binding OutputDevices}" SelectedItem="{Binding OutputDevice}" DisplayMemberPath="Name" />
+                                </Grid>
+                                <Border Background="#33FF5C7A" CornerRadius="8" Padding="12,8" Margin="0,4,0,6"
+                                        Visibility="{Binding NoVirtualCable, Converter={StaticResource BoolVis}}">
+                                    <TextBlock TextWrapping="Wrap">
+                                        Nenhum cabo de áudio virtual encontrado. Para usar a voz no Discord, OBS ou jogos, instale um cabo virtual
+                                        (por exemplo, VB-CABLE), escolha "CABLE Input" como saída aqui e "CABLE Output" como microfone no outro programa.
+                                        Até lá a saída fica muda para evitar microfonia; escolher outra saída aqui a reativa.
+                                    </TextBlock>
+                                </Border>
+                                <Grid Style="{StaticResource Row}">
+                                    <Grid.ColumnDefinitions><ColumnDefinition Width="180" /><ColumnDefinition /></Grid.ColumnDefinitions>
+                                    <TextBlock Text="Monitor (fone)" VerticalAlignment="Center" />
+                                    <ComboBox Grid.Column="1" ItemsSource="{Binding MonitorDevices}" SelectedItem="{Binding MonitorDevice}" DisplayMemberPath="Name" />
+                                </Grid>
+                                <CheckBox Style="{StaticResource Switch}" Content="Som ao ligar/desligar a conversão" IsChecked="{Binding PlayToggleSounds}" Margin="0,8,0,0" />
+                            </StackPanel>
+                        </Border>
+                        <Border Style="{StaticResource Section}">
+                            <StackPanel>
+                                <TextBlock Text="DESEMPENHO" Style="{StaticResource Label}" />
+                                <Grid Style="{StaticResource Row}">
+                                    <Grid.ColumnDefinitions><ColumnDefinition Width="180" /><ColumnDefinition /></Grid.ColumnDefinitions>
+                                    <TextBlock Text="Perfil de latência" VerticalAlignment="Center" />
+                                    <ComboBox Grid.Column="1" ItemsSource="{Binding Profiles}" SelectedItem="{Binding Profile}" />
+                                </Grid>
+                                <Grid Style="{StaticResource Row}">
+                                    <Grid.ColumnDefinitions><ColumnDefinition Width="180" /><ColumnDefinition /></Grid.ColumnDefinitions>
+                                    <TextBlock Text="Detecção de tom (F0)" VerticalAlignment="Center" />
+                                    <ComboBox Grid.Column="1" ItemsSource="{Binding F0Methods}" SelectedItem="{Binding F0}" />
+                                </Grid>
+                                <Grid Style="{StaticResource Row}">
+                                    <Grid.ColumnDefinitions><ColumnDefinition Width="180" /><ColumnDefinition /><ColumnDefinition Width="Auto" /></Grid.ColumnDefinitions>
+                                    <TextBlock Text="Processador" VerticalAlignment="Center" />
+                                    <ComboBox Grid.Column="1" ItemsSource="{Binding Backends}" SelectedItem="{Binding Backend}" />
+                                    <Button Grid.Column="2" Style="{StaticResource BaseButton}" Content="Calibrar" Margin="10,0,0,0" Command="{Binding CalibrateCommand}" />
+                                </Grid>
+                                <TextBlock Text="{Binding CalibrationResult}" Foreground="{StaticResource Muted}" TextWrapping="Wrap" Margin="180,0,0,4" />
+                                <Grid Style="{StaticResource Row}">
+                                    <Grid.ColumnDefinitions><ColumnDefinition Width="180" /><ColumnDefinition /><ColumnDefinition Width="80" /></Grid.ColumnDefinitions>
+                                    <TextBlock Text="Threads de CPU" VerticalAlignment="Center" />
+                                    <Slider Grid.Column="1" Minimum="1" Maximum="{Binding MaxThreads}" TickFrequency="1" IsSnapToTickEnabled="True" Value="{Binding Threads}" />
+                                    <TextBlock Grid.Column="2" Text="{Binding Threads}" HorizontalAlignment="Right" VerticalAlignment="Center" />
+                                </Grid>
+                                <TextBlock Text="Threads e alterações de processador valem a partir da próxima troca de voz ou reinício." Foreground="{StaticResource Muted}" FontSize="11.5" Margin="180,0,0,0" />
+                            </StackPanel>
+                        </Border>
+                        <Border Style="{StaticResource Section}">
+                            <StackPanel>
+                                <TextBlock Text="ATALHOS GLOBAIS" Style="{StaticResource Label}" />
+                                <Grid Style="{StaticResource Row}">
+                                    <Grid.ColumnDefinitions><ColumnDefinition Width="180" /><ColumnDefinition /></Grid.ColumnDefinitions>
+                                    <TextBlock Text="Ligar/desligar voz" VerticalAlignment="Center" />
+                                    <TextBox Grid.Column="1" Text="{Binding HotkeyToggle, UpdateSourceTrigger=LostFocus}" />
+                                </Grid>
+                                <Grid Style="{StaticResource Row}">
+                                    <Grid.ColumnDefinitions><ColumnDefinition Width="180" /><ColumnDefinition /></Grid.ColumnDefinitions>
+                                    <TextBlock Text="Parar sons" VerticalAlignment="Center" />
+                                    <TextBox Grid.Column="1" Text="{Binding HotkeyStopSounds, UpdateSourceTrigger=LostFocus}" />
+                                </Grid>
+                                <Grid Style="{StaticResource Row}">
+                                    <Grid.ColumnDefinitions><ColumnDefinition Width="180" /><ColumnDefinition /></Grid.ColumnDefinitions>
+                                    <TextBlock Text="Apertar para falar" VerticalAlignment="Center" />
+                                    <TextBox Grid.Column="1" Text="{Binding HotkeyPushToTalk, UpdateSourceTrigger=LostFocus}" Tag="vazio = sempre transmitindo" />
+                                </Grid>
+                                <TextBlock Text="Formato: Ctrl+Alt+V, Shift+F5, Alt+1…" Foreground="{StaticResource Muted}" FontSize="11.5" Margin="180,2,0,0" />
+                                <TextBlock Text="{Binding HotkeyInfo}" Foreground="{StaticResource Danger}" TextWrapping="Wrap" Margin="180,4,0,0" />
+                            </StackPanel>
+                        </Border>
+                        <Border Style="{StaticResource Section}">
+                            <StackPanel>
+                                <TextBlock Text="GRAVAÇÕES" Style="{StaticResource Label}" />
+                                <Grid Style="{StaticResource Row}">
+                                    <Grid.ColumnDefinitions><ColumnDefinition Width="180" /><ColumnDefinition /><ColumnDefinition Width="Auto" /></Grid.ColumnDefinitions>
+                                    <TextBlock Text="Pasta" VerticalAlignment="Center" />
+                                    <TextBlock Grid.Column="1" Text="{Binding RecordingsFolder, Mode=OneWay}" Foreground="{StaticResource Muted}" VerticalAlignment="Center" TextTrimming="CharacterEllipsis" />
+                                    <Button Grid.Column="2" Style="{StaticResource BaseButton}" Content="Abrir" Command="{Binding OpenRecordingsCommand}" />
+                                </Grid>
+                            </StackPanel>
+                        </Border>
+                    </StackPanel>
+                </ScrollViewer>
+            </DockPanel>
+        </Grid>
+
+        <!-- barra inferior -->
+        <Border Grid.Row="1" Grid.ColumnSpan="2" Background="{StaticResource Panel}" BorderBrush="{StaticResource Line}" BorderThickness="0,1,0,0" Padding="18,12">
+            <Grid>
+                <Grid.ColumnDefinitions>
+                    <ColumnDefinition Width="Auto" />
+                    <ColumnDefinition Width="Auto" />
+                    <ColumnDefinition Width="*" />
+                    <ColumnDefinition Width="Auto" />
+                    <ColumnDefinition Width="Auto" />
+                </Grid.ColumnDefinitions>
+
+                <!-- botão de energia -->
+                <ToggleButton IsChecked="{Binding ConversionEnabled}" Width="54" Height="54" Cursor="Hand" ToolTip="Ligar/desligar a conversão de voz">
+                    <ToggleButton.Template>
+                        <ControlTemplate TargetType="ToggleButton">
+                            <Grid>
+                                <Ellipse x:Name="Ring" Fill="{StaticResource Card}" Stroke="{StaticResource Line}" StrokeThickness="2" />
+                                <TextBlock x:Name="Glyph" Text="&#xE7E8;" FontFamily="Segoe MDL2 Assets" FontSize="22"
+                                           Foreground="{StaticResource Muted}" HorizontalAlignment="Center" VerticalAlignment="Center" />
+                            </Grid>
+                            <ControlTemplate.Triggers>
+                                <Trigger Property="IsChecked" Value="True">
+                                    <Setter TargetName="Ring" Property="Fill" Value="{StaticResource Aurora}" />
+                                    <Setter TargetName="Ring" Property="Stroke" Value="Transparent" />
+                                    <Setter TargetName="Glyph" Property="Foreground" Value="#0F1115" />
+                                </Trigger>
+                            </ControlTemplate.Triggers>
+                        </ControlTemplate>
+                    </ToggleButton.Template>
+                </ToggleButton>
+
+                <StackPanel Grid.Column="1" Margin="14,0,24,0" VerticalAlignment="Center" Width="150">
+                    <TextBlock FontWeight="SemiBold" FontSize="14">
+                        <TextBlock.Style>
+                            <Style TargetType="TextBlock">
+                                <Setter Property="Text" Value="Voz original" />
+                                <Style.Triggers>
+                                    <DataTrigger Binding="{Binding ConversionEnabled}" Value="True"><Setter Property="Text" Value="Voz convertida" /></DataTrigger>
+                                </Style.Triggers>
+                            </Style>
+                        </TextBlock.Style>
+                    </TextBlock>
+                    <TextBlock Text="{Binding LatencyText, StringFormat=Latência {0}}" Foreground="{StaticResource Muted}" FontSize="11.5" />
+                    <TextBlock Text="{Binding LoadText}" Foreground="{StaticResource Muted}" FontSize="11.5" />
+                </StackPanel>
+
+                <StackPanel Grid.Column="2" VerticalAlignment="Center">
+                    <Grid Margin="0,0,0,6">
+                        <Grid.ColumnDefinitions><ColumnDefinition Width="60" /><ColumnDefinition /></Grid.ColumnDefinitions>
+                        <TextBlock Text="Entrada" Foreground="{StaticResource Muted}" FontSize="11.5" />
+                        <ProgressBar Grid.Column="1" Style="{StaticResource Meter}" Value="{Binding InputLevel, Mode=OneWay}" />
+                    </Grid>
+                    <Grid>
+                        <Grid.ColumnDefinitions><ColumnDefinition Width="60" /><ColumnDefinition /></Grid.ColumnDefinitions>
+                        <TextBlock Text="Saída" Foreground="{StaticResource Muted}" FontSize="11.5" />
+                        <ProgressBar Grid.Column="1" Style="{StaticResource Meter}" Value="{Binding OutputLevel, Mode=OneWay}" />
+                    </Grid>
+                    <TextBlock Text="{Binding Status}" Foreground="{StaticResource Muted}" FontSize="11.5" Margin="0,6,0,0" TextTrimming="CharacterEllipsis" />
+                </StackPanel>
+
+                <StackPanel Grid.Column="3" Orientation="Horizontal" VerticalAlignment="Center" Margin="20,0,0,0">
+                    <TextBlock Text="● TX" Foreground="{StaticResource Teal}" FontWeight="Bold" VerticalAlignment="Center" Margin="0,0,14,0"
+                               ToolTip="Transmitindo (apertar para falar)" Visibility="{Binding Talking, Converter={StaticResource BoolVis}}" />
+                    <TextBlock Text="{Binding LastRecording}" Foreground="{StaticResource Muted}" FontSize="11.5" VerticalAlignment="Center" Margin="0,0,10,0" />
+                </StackPanel>
+
+                <Button Grid.Column="4" Command="{Binding RecordCommand}" ToolTip="Gravar a voz convertida (WAV)" VerticalAlignment="Center">
+                    <Button.Style>
+                        <Style TargetType="Button" BasedOn="{StaticResource BaseButton}">
+                            <Setter Property="Content" Value="● Gravar" />
+                            <Style.Triggers>
+                                <DataTrigger Binding="{Binding IsRecording}" Value="True">
+                                    <Setter Property="Content" Value="■ Parar gravação" />
+                                    <Setter Property="Foreground" Value="{StaticResource Danger}" />
+                                </DataTrigger>
+                            </Style.Triggers>
+                        </Style>
+                    </Button.Style>
+                </Button>
+            </Grid>
+        </Border>
+    </Grid>
+</Window>

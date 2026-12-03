@@ -1,0 +1,113 @@
+using Microsoft.ML.OnnxRuntime;
+using Voxium.Core.Dsp;
+
+namespace Voxium.Inference;
+
+/// <summary>Extrator de conteúdo linguístico ContentVec (HuBERT, camada final, 768-D, 50 frames/s a 16 kHz).</summary>
+public sealed class ContentVecExtractor : IDisposable
+{
+    public const int Dim = 768;
+    private readonly InferenceSession _s;
+
+    public ContentVecExtractor(OrtSessionFactory f, string path) { _s = f.Create(path); }
+
+    public static int FrameCount(int samples) => samples < 400 ? 0 : (samples - 400) / 320 + 1;
+
+    /// <summary>Retorna features [frames, 768] (row-major).</summary>
+    public float[] Extract(ReadOnlySpan<float> audio16k, out int frames)
+    {
+        var input = audio16k.ToArray();
+        using var x = OrtValue.CreateTensorValueFromMemory(input, [1, input.Length]);
+        using var ro = new RunOptions();
+        using var res = _s.Run(ro, ["audio"], [x], ["feats"]);
+        var shape = res[0].GetTensorTypeAndShape().Shape;
+        frames = (int)shape[1];
+        return res[0].GetTensorDataAsSpan<float>().ToArray();
+    }
+
+    public void Dispose() => _s.Dispose();
+}
+
+/// <summary>Extrator de F0 RMVPE (mel 128 → saliência 360 bins de 20 cents), 100 frames/s a 16 kHz.</summary>
+public sealed class RmvpeF0 : IDisposable
+{
+    private readonly InferenceSession _s;
+    private readonly MelSpectrogram _mel = new();
+    public float Threshold { get; set; } = 0.03f;
+
+    public RmvpeF0(OrtSessionFactory f, string path) { _s = f.Create(path); }
+
+    /// <summary>F0 em Hz por frame (1 + n/160 frames; 0 = não vozeado).</summary>
+    public float[] Compute(ReadOnlySpan<float> audio16k)
+    {
+        int frames = _mel.FrameCount(audio16k.Length);
+        int padded = 32 * ((frames - 1) / 32 + 1);
+        var mel = new float[128 * padded]; // padding constante 0, como a referência
+        _mel.Compute(audio16k, mel, padded);
+        using var x = OrtValue.CreateTensorValueFromMemory(mel, [1, 128, padded]);
+        using var ro = new RunOptions();
+        using var res = _s.Run(ro, ["input"], [x], ["output"]);
+        var sal = res[0].GetTensorDataAsSpan<float>();
+        var f0 = new float[frames];
+        PitchUtils.DecodeRmvpe(sal, frames, f0, Threshold);
+        return f0;
+    }
+
+    public void Dispose() => _s.Dispose();
+}
+
+/// <summary>Sintetizador RVC v2 (TextEncoder + flow + NSF-HiFiGAN) exportado por tools/model-prep.</summary>
+public sealed class RvcSynthesizer : IDisposable
+{
+    private readonly InferenceSession _s;
+    private readonly Random _rng;
+    public int SampleRate { get; }
+    public int Hop { get; }
+    public int SpeakerCount { get; }
+
+    public static readonly string[] RequiredInputs =
+        ["phone", "phone_lengths", "pitch", "pitchf", "sid", "rnd", "skip_head", "return_length"];
+
+    public RvcSynthesizer(OrtSessionFactory f, string path, int sampleRate = 40000, int hop = 400, int seed = 1234)
+    {
+        _s = f.Create(path);
+        var names = _s.InputMetadata.Keys.ToHashSet();
+        var missing = RequiredInputs.Where(n => !names.Contains(n)).ToArray();
+        if (missing.Length > 0)
+        {
+            _s.Dispose();
+            throw new InvalidDataException($"modelo incompatível com o Voxium (entradas ausentes: {string.Join(", ", missing)}). " +
+                                           "Converta-o com tools/model-prep/export_models.py --convert.");
+        }
+        SampleRate = sampleRate; Hop = hop;
+        _rng = new Random(seed);
+    }
+
+    /// <summary>Sintetiza os frames [skipHead, skipHead+returnLength) usando todo o contexto.</summary>
+    public float[] Synthesize(float[] feats, int frames, long[] pitch, float[] pitchf, int speakerId, int skipHead, int returnLength)
+    {
+        if (feats.Length != frames * ContentVecExtractor.Dim) throw new ArgumentException("feats com tamanho incorreto");
+        if (skipHead < 0 || skipHead + returnLength > frames) throw new ArgumentOutOfRangeException(nameof(returnLength));
+        var rnd = new float[192 * frames];
+        for (int i = 0; i < rnd.Length; i += 2)
+        {   // Box-Muller
+            double u1 = 1.0 - _rng.NextDouble(), u2 = _rng.NextDouble();
+            double r = Math.Sqrt(-2 * Math.Log(u1));
+            rnd[i] = (float)(r * Math.Cos(2 * Math.PI * u2));
+            if (i + 1 < rnd.Length) rnd[i + 1] = (float)(r * Math.Sin(2 * Math.PI * u2));
+        }
+        using var vPhone = OrtValue.CreateTensorValueFromMemory(feats, [1, frames, ContentVecExtractor.Dim]);
+        using var vLen = OrtValue.CreateTensorValueFromMemory(new long[] { frames }, [1]);
+        using var vPitch = OrtValue.CreateTensorValueFromMemory(pitch, [1, frames]);
+        using var vPitchf = OrtValue.CreateTensorValueFromMemory(pitchf, [1, frames]);
+        using var vSid = OrtValue.CreateTensorValueFromMemory(new long[] { speakerId }, [1]);
+        using var vRnd = OrtValue.CreateTensorValueFromMemory(rnd, [1, 192, frames]);
+        using var vSkip = OrtValue.CreateTensorValueFromMemory(new long[] { skipHead }, [1]);
+        using var vRet = OrtValue.CreateTensorValueFromMemory(new long[] { returnLength }, [1]);
+        using var ro = new RunOptions();
+        using var res = _s.Run(ro, RequiredInputs, [vPhone, vLen, vPitch, vPitchf, vSid, vRnd, vSkip, vRet], ["audio"]);
+        return res[0].GetTensorDataAsSpan<float>().ToArray();
+    }
+
+    public void Dispose() => _s.Dispose();
+}
