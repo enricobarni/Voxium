@@ -10,7 +10,7 @@ public partial class App : Application
     /// <summary>Pasta de modelos: ao lado do executável (distribuição) ou na raiz do repositório (desenvolvimento).</summary>
     public static string ModelsDir { get; private set; } = "models";
 
-    /// <summary>Log de diagnóstico em %TEMP%oxium-app.log (marcos de inicialização e exceções).</summary>
+    /// <summary>Log de diagnóstico em %TEMP%/voxium-app.log (marcos de inicialização e exceções).</summary>
     public static void Log(string msg)
     {
         try { File.AppendAllText(Path.Combine(Path.GetTempPath(), "voxium-app.log"), $"{DateTime.Now:HH:mm:ss.fff} {msg}{Environment.NewLine}"); } catch { }

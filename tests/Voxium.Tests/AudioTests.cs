@@ -128,6 +128,26 @@ public class DeviceTests
     }
 
     [Fact]
+    public async Task Restart_with_new_threads_recreates_inference_sessions()
+    {
+        Assert.SkipUnless(TestPaths.ModelsAvailable, "modelos ausentes");
+        Assert.SkipWhen(AudioDevices.List(capture: true).Count == 0, "sem microfone");
+        using var eng = new AudioEngine();
+        async Task<string> StartWith(int threads)
+        {
+            eng.Start(new EngineOptions { ModelsDir = TestPaths.Models, Threads = threads, MuteOutput = true });
+            for (int i = 0; i < 200 && eng.State == EngineState.Loading; i++) await Task.Delay(50, TestContext.Current.CancellationToken);
+            Assert.Equal(EngineState.Running, eng.State);
+            return eng.BackendName;
+        }
+        var a = await StartWith(2);
+        var b = await StartWith(3);
+        TestContext.Current.SendDiagnosticMessage($"{a} -> {b}");
+        Assert.Contains("2", a);
+        Assert.Contains("3", b); // antes da correção, as sessões antigas (2 threads) eram reutilizadas
+    }
+
+    [Fact]
     public async Task Live_engine_captures_converts_and_renders_with_real_devices()
     {
         Assert.SkipUnless(TestPaths.ModelsAvailable, "modelos ausentes");
@@ -149,5 +169,35 @@ public class DeviceTests
         Assert.True(m.Blocks >= 8, $"poucos blocos processados: {m.Blocks}");
         Assert.True(m.Converting);
         Assert.True(m.InferenceP95Ms < 300, $"p95 {m.InferenceP95Ms}");
+    }
+}
+
+public class RingWaveProviderTests
+{
+    [Fact]
+    public void Consumer_drops_excess_beyond_max_queue_at_device_rate()
+    {
+        // dispositivo a 96 kHz: o limite é calculado na taxa do dispositivo, não em 48 kHz
+        var ring = new RingBuffer(96000 * 2);
+        var prov = new RingWaveProvider(ring, 96000, 2) { MaxQueuedFrames = 43200 }; // 1,5 × 300 ms a 96 kHz
+        ring.Write(Enumerable.Range(0, 60000).Select(i => (float)i).ToArray());
+        var buf = new byte[960 * 2 * 4]; // 10 ms estéreo float
+        prov.Read(buf);
+        Assert.Equal(60000 - 43200 - 960, prov.DroppedFrames);
+        Assert.Equal(43200, ring.Count); // ficou exatamente o limite depois de entregar 960 quadros
+        // as amostras entregues são as mais novas após o descarte (ordem preservada)
+        var first = BitConverter.ToSingle(buf, 0);
+        Assert.Equal(60000 - 43200 - 960, first);
+    }
+
+    [Fact]
+    public void Within_limit_nothing_is_dropped()
+    {
+        var ring = new RingBuffer(48000);
+        var prov = new RingWaveProvider(ring, 48000, 1) { MaxQueuedFrames = 21600 };
+        ring.Write(new float[10000]);
+        prov.Read(new byte[480 * 4]);
+        Assert.Equal(0, prov.DroppedFrames);
+        Assert.Equal(10000 - 480, ring.Count);
     }
 }

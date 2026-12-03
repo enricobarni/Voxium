@@ -51,7 +51,7 @@ public sealed class MainViewModel : ObservableObject, IDisposable
     private readonly DispatcherTimer _timer;
     private readonly Dictionary<string, float[]> _soundCache = new();
     private HotkeyManager? _hotkeys;
-    private bool _restarting;
+    private bool _restarting, _restartPending;
 
     public ObservableCollection<VoiceCardVm> Voices { get; } = new();
     public ICollectionView VoicesView { get; }
@@ -146,10 +146,14 @@ public sealed class MainViewModel : ObservableObject, IDisposable
 
     private async Task Restart()
     {
-        if (_restarting) return;
+        // Pedidos que chegam durante um reinício não são descartados: reexecuta com as opções mais novas.
+        if (_restarting) { _restartPending = true; return; }
         _restarting = true;
         try
         {
+          do
+          {
+            _restartPending = false;
             await Task.Run(() => _engine.Start(Options()));
             ApplyEffects();
             var voice = Voices.FirstOrDefault(v => v.Entry.Key == _s.VoiceKey) ?? Voices.FirstOrDefault();
@@ -157,6 +161,7 @@ public sealed class MainViewModel : ObservableObject, IDisposable
             else Status = "nenhuma voz instalada — importe um modelo";
             if (OutputMutedForSafety) Status = "saída muda: instale um cabo virtual ou escolha uma saída em Configurações";
             Raise(nameof(OutputMutedForSafety));
+          } while (_restartPending && !_disposed);
         }
         catch (Exception e) { Status = $"erro ao iniciar áudio: {e.Message}"; }
         finally { _restarting = false; }
@@ -214,7 +219,8 @@ public sealed class MainViewModel : ObservableObject, IDisposable
             if (_engine.Pipeline is { } p)
             {
                 p.ConversionEnabled = value;
-                if (_s.PlayToggleSounds) p.PlaySound(SoundLoader.ToggleCue(value), monitorOnly: !_s.MonitorEnabled ? false : true);
+                // o som de confirmação é só para o usuário: nunca vai para o microfone virtual
+                if (_s.PlayToggleSounds && _s.MonitorEnabled) p.PlaySound(SoundLoader.ToggleCue(value), monitorOnly: true);
             }
         }
     }
@@ -296,7 +302,7 @@ public sealed class MainViewModel : ObservableObject, IDisposable
         {
             if (value.Value == _s.F0) return;
             _s.F0 = value.Value; Save(); Raise();
-            if (_engine.Pipeline?.Converter is { } c) c.Params = c.Params with { F0Method = value.Value };
+            if (_engine.Pipeline is { } p) p.F0 = value.Value; // aplicado pela thread de áudio no próximo bloco
         }
     }
     public Choice<InferenceBackend> Backend
@@ -354,8 +360,9 @@ public sealed class MainViewModel : ObservableObject, IDisposable
         if (dlg.ShowDialog() != true) return;
         foreach (var f in dlg.FileNames)
         {
-            int n = _s.Soundboard.Count + 1;
-            var it = new SoundboardItem { Name = Path.GetFileNameWithoutExtension(f), Path = f, Hotkey = n <= 9 ? $"Ctrl+Alt+{n}" : null };
+            // primeiro Ctrl+Alt+1..9 livre (evita duplicar após remoções)
+            var free = Enumerable.Range(1, 9).Select(i => $"Ctrl+Alt+{i}").FirstOrDefault(h => _s.Soundboard.All(x => x.Hotkey != h));
+            var it = new SoundboardItem { Name = Path.GetFileNameWithoutExtension(f), Path = f, Hotkey = free };
             _s.Soundboard.Add(it); Sounds.Add(new SoundVm(it));
         }
         Save(); RegisterHotkeys();
@@ -445,7 +452,12 @@ public sealed class MainViewModel : ObservableObject, IDisposable
 
     // ---------- persistência ----------
     private DispatcherTimer? _saveTimer;
-    private void Save() => SettingsStore.Save(_s);
+    private void Save()
+    {
+        try { SettingsStore.Save(_s); }
+        catch (Exception e) when (e is IOException or UnauthorizedAccessException) { Status = $"não foi possível salvar as configurações: {e.Message}"; }
+    }
+    private bool _disposed;
     private void SaveDebounced()
     {
         _saveTimer ??= new DispatcherTimer(TimeSpan.FromMilliseconds(600), DispatcherPriority.Background, (_, _) => { _saveTimer!.Stop(); Save(); }, Application.Current!.Dispatcher);
@@ -454,7 +466,9 @@ public sealed class MainViewModel : ObservableObject, IDisposable
 
     public void Dispose()
     {
+        _disposed = true;
         _timer.Stop();
+        _saveTimer?.Stop();
         if (IsRecording) _engine.Pipeline?.StopRecording();
         Save();
         _hotkeys?.Dispose();

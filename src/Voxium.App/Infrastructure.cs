@@ -71,10 +71,12 @@ public sealed class HotkeyManager : IDisposable
                 case "shift": mods |= 0x4; break;
                 case "win": mods |= 0x8; break;
                 default:
-                    var conv = new KeyConverter();
                     string k = raw.Length == 1 && char.IsDigit(raw[0]) ? "D" + raw : raw;
-                    if (conv.ConvertFromInvariantString(k) is not Key key) return false;
+                    Key key;
+                    try { if (new KeyConverter().ConvertFromInvariantString(k) is not Key kk) return false; key = kk; }
+                    catch (Exception) { return false; } // KeyConverter lança para nomes desconhecidos ("Ctrl+Foo")
                     vk = (uint)KeyInterop.VirtualKeyFromKey(key);
+                    if (vk == 0) return false;
                     break;
             }
         }

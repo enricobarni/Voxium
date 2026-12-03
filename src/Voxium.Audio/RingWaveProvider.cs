@@ -14,6 +14,9 @@ public sealed class RingWaveProvider : IWaveProvider
     public bool Started { get; private set; }
     public volatile bool Muted;
     public int PrebufferFrames { get; init; }
+    /// <summary>Fila máxima (quadros) antes de descartar o excesso mais antigo; 0 = sem limite.</summary>
+    public int MaxQueuedFrames { get; init; }
+    public long DroppedFrames { get; private set; }
     private bool _playing;
 
     public RingWaveProvider(RingBuffer ring, int sampleRate, int channels)
@@ -29,6 +32,11 @@ public sealed class RingWaveProvider : IWaveProvider
         int frames = outF.Length / ch;
         if (_mono.Length < frames) _mono = new float[frames];
         int got = 0;
+        if (MaxQueuedFrames > 0)
+        {
+            int excess = _ring.Count - (MaxQueuedFrames + frames);
+            if (excess > 0) DroppedFrames += _ring.Skip(excess); // consumidor: seguro no anel SPSC
+        }
         // Pré-buffer: só toca quando há um colchão acumulado; após underrun, volta a acumular.
         if (_playing || _ring.Count >= frames + PrebufferFrames)
         {
