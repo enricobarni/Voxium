@@ -1,0 +1,94 @@
+# Voxium
+
+Conversor de voz em tempo real para Windows, 100% local: sem conta, sem servidor, sem telemetria.
+Captura o microfone, converte a voz com um modelo RVC v2 (ContentVec + F0 + NSF-HiFiGAN) via ONNX Runtime e
+envia o resultado para um microfone virtual que Discord, OBS e jogos enxergam como microfone comum.
+
+Projeto independente, escrito do zero a partir de uma investigação documentada de outro produto
+(`REVERSE_ENGINEERING.md`). Não contém código, modelos, marcas ou recursos visuais dele.
+
+![Voxium — vozes](docs/voxium-vozes.png)
+
+## Requisitos
+
+- Windows 10/11 x64. Não precisa de .NET instalado (o executável é autocontido).
+- CPU com 4+ núcleos. Referência: i5-13420H converte com folga (bloco de 300 ms em ~190 ms, ver `BENCHMARKS.md`).
+  GPU é opcional (DirectML); em GPUs integradas a CPU costuma ser mais rápida — use **Calibrar**.
+- ~1,5 GB de disco e ~1 GB de RAM.
+- **Cabo de áudio virtual** para usar a voz em outros programas, por exemplo VB-CABLE (vb-audio.com, gratuito).
+  O Voxium não instala drivers. Sem cabo, ainda é possível ouvir a si mesmo e gravar.
+
+## Instalação
+
+1. Extraia `Voxium-0.1.0-win-x64.zip`.
+2. Opcional — instalar para o usuário atual (sem administrador, com atalho no Menu Iniciar):
+   ```powershell
+   powershell -ExecutionPolicy Bypass -File .\Voxium\install.ps1
+   ```
+   Destino: `%LOCALAPPDATA%\Programs\Voxium`. Para remover: `uninstall.ps1` na pasta instalada
+   (`-RemoveSettings` também apaga as configurações). Vozes importadas ficam em `models\voices` da instalação:
+   o desinstalador as lista e só prossegue com `-Force`, para você copiá-las antes.
+3. Ou execute `Voxium.exe` direto da pasta extraída.
+
+## Uso
+
+1. Instale o cabo virtual e abra o Voxium.
+2. **Configurações → Áudio**: microfone = seu microfone; saída = `CABLE Input`.
+   Sem cabo virtual e sem saída escolhida, a saída fica muda para evitar microfonia.
+3. No Discord/OBS/jogo, escolha `CABLE Output` como microfone.
+4. **Vozes**: clique numa voz. O botão redondo na barra inferior liga/desliga a conversão (atalho `Ctrl+Alt+V`).
+   O som de confirmação toca só no monitor (fone), nunca no microfone virtual.
+5. **Efeitos**: tom (±12 semitons), ganhos, graves/agudos, reverberação, porta de ruído, ouvir a si mesmo.
+6. **Soundboard**: adicione WAV/MP3/M4A; os nove primeiros ganham `Ctrl+Alt+1…9`. `Ctrl+Alt+S` para os sons.
+7. **Gravar** salva a voz convertida em WAV em `Músicas\Voxium`.
+8. **Apertar para falar**: defina uma tecla em Configurações → Atalhos; vazio = sempre transmitindo. A abertura e o
+   fechamento acompanham o bloco de áudio (até ~1 bloco de atraso): aperte um instante antes de falar.
+
+Perfis de latência: *Baixa* (bloco 200 ms), *Equilibrado* (300 ms), *Qualidade* (500 ms). A latência total exibida
+soma bloco + janelas de contexto/crossfade + inferência + dispositivos (~470 ms no perfil Equilibrado nesta
+máquina de referência). *YIN* reduz o custo de F0 (~25 ms → ~3 ms por bloco) com menos precisão que RMVPE.
+
+### Vozes
+
+A versão inclui `Voxium Base` (seis timbres do modelo pré-treinado RVC v2 40 kHz). Para importar outra voz,
+converta um `.pth` RVC v2 40 kHz para ONNX com `tools/model-prep/export_models.py --convert modelo.pth` e use
+**Importar modelo…**; o arquivo é validado antes de ser copiado. Só use vozes que você tem direito de usar.
+
+### Linha de comando
+
+`voxium-cli.exe` acompanha o app: `devices`, `bench`, `convert --in a.wav --out b.wav`, `live`, `selftest`.
+`Voxium.exe --selftest` valida modelos, inferência e dispositivos sem abrir janela (exit 0 = OK).
+
+## Compilar a partir do código
+
+Pré-requisitos: .NET SDK 10+, Python 3.11+ (só para gerar os modelos).
+
+```powershell
+# 1) modelos (uma vez): baixa pesos MIT com hash SHA-256 conferido e exporta para ONNX
+cd tools\model-prep; python -m venv .venv; .venv\Scripts\pip install -r requirements.txt
+.venv\Scripts\python fetch_models.py; .venv\Scripts\python export_models.py; cd ..\..
+# 2) testes + publish + smoke test + ZIP em dist\
+powershell -ExecutionPolicy Bypass -File build\build.ps1
+```
+
+Estrutura: `src/Voxium.Core` (DSP, WAV, vozes, configurações) · `src/Voxium.Inference` (ONNX Runtime, streaming) ·
+`src/Voxium.Audio` (WASAPI, pipeline, efeitos, soundboard) · `src/Voxium.App` (WPF) · `src/Voxium.Cli` ·
+`tests/Voxium.Tests` · `tools/model-prep` (exportação ONNX) · `build/`.
+
+## Limitações conhecidas
+
+- Sem driver de microfone virtual próprio: depende de um cabo virtual de terceiros (o original instala um driver de
+  kernel; assinar um driver exige certificado EV, fora do escopo).
+- Latência total ~0,45–0,6 s (RVC por blocos); o original não pôde ser medido para comparação (não instalado).
+- Não testado ainda com cabo virtual real, Discord ou OBS nesta máquina (nenhum cabo instalado) — ver `TEST_REPORT.md`.
+- Sem índice de recuperação (FAISS), treino de vozes, transcrição, contas, loja ou comunidade.
+- Interface só em português; UI renderizada por software (o modo GPU do WPF mostrou janela branca na máquina de
+  teste; `Voxium.exe --gpu-ui` reativa).
+- DirectML em GPU integrada Intel foi ~2× mais lento que a CPU.
+- Importação aceita só modelos RVC v2 de 40 kHz exportados pelo `export_models.py` (arquivo `.onnx` único).
+- `voxium-cli live` não tem `--help`: sem `--mute`, toca a voz na saída padrão.
+
+## Documentação
+
+`REVERSE_ENGINEERING.md` · `FEATURES.md` · `ARCHITECTURE.md` · `ROADMAP.md` · `BENCHMARKS.md` · `TEST_REPORT.md` ·
+`LICENSES.md`. Licença: MIT (`LICENSE`).
