@@ -7,17 +7,21 @@ public sealed record StreamingConfig
     public int ContextMs { get; init; } = 500;   // "extra": contexto passado visto pelo encoder
     public int CrossfadeMs { get; init; } = 50;
     public int SearchMs { get; init; } = 10;
+    /// <summary>Futuro visto pelo modelo e não emitido: os últimos frames de cada janela (sem contexto à direita, onde
+    /// ContentVec/RMVPE erram mais) são recalculados no bloco seguinte. Soma o mesmo valor à latência.</summary>
+    public int LookaheadMs { get; init; }
     public int OutputSampleRate { get; init; } = 48000;
 
     public static StreamingConfig ForProfile(Settings.LatencyProfile p, int? customBlockMs = null) => p switch
     {
-        Settings.LatencyProfile.LowLatency => new() { BlockMs = customBlockMs ?? 200, ContextMs = 400, CrossfadeMs = 40 },
-        Settings.LatencyProfile.Quality => new() { BlockMs = customBlockMs ?? 500, ContextMs = 800, CrossfadeMs = 80 },
-        _ => new() { BlockMs = customBlockMs ?? 300, ContextMs = 500, CrossfadeMs = 50 },
+        // lookahead: medido com fala humana e voz 48 kHz (TEST_REPORT §7): UTMOS 3,61 -> 3,76 com 120 ms no Equilibrado
+        Settings.LatencyProfile.LowLatency => new() { BlockMs = customBlockMs ?? 200, ContextMs = 400, CrossfadeMs = 40, LookaheadMs = 40 },
+        Settings.LatencyProfile.Quality => new() { BlockMs = customBlockMs ?? 500, ContextMs = 800, CrossfadeMs = 80, LookaheadMs = 120 },
+        _ => new() { BlockMs = customBlockMs ?? 300, ContextMs = 500, CrossfadeMs = 50, LookaheadMs = 120 },
     };
 
     /// <summary>Latência algorítmica (sem buffers de dispositivo nem tempo de inferência).</summary>
-    public int AlgorithmicLatencyMs => BlockMs + CrossfadeMs + SearchMs;
+    public int AlgorithmicLatencyMs => BlockMs + CrossfadeMs + SearchMs + LookaheadMs;
 }
 
 public sealed record ConversionParams

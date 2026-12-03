@@ -83,7 +83,34 @@ public sealed class RvcSynthesizer : IDisposable
         catch { _s.Dispose(); throw; }
         // o formato gravado no grafo pelo exportador prevalece sobre o voice.json (que pode estar errado ou ausente)
         (SampleRate, Hop) = DeclaredFormat ?? (sampleRate, hop);
-        _rng = new Random(seed);
+        HasPhaseInput = names.Contains(PhaseInput);
+        _rng = new Random(seed); _seed = (ulong)seed;
+    }
+
+    public const int NoiseChannels = 192;
+    public const string PhaseInput = "phase0";
+    /// <summary>O modelo aceita a fase inicial da fonte harmônica (exportações a partir desta versão); antigas, não.</summary>
+    public bool HasPhaseInput { get; }
+    private readonly ulong _seed;
+
+    /// <summary>192 normais N(0,1) determinísticas para o frame absoluto <paramref name="frame"/> (SplitMix64 + Box-Muller),
+    /// gravadas na coluna <paramref name="t"/> de um tensor [192, frames].</summary>
+    public static void FrameNoise(ulong seed, long frame, float[] dst, int t, int frames)
+    {
+        ulong s = seed * 0x9E3779B97F4A7C15UL ^ (ulong)frame * 0xD1B54A32D192ED03UL;
+        for (int c = 0; c < NoiseChannels; c += 2)
+        {
+            double u1 = 1.0 - (Next(ref s) >> 11) * (1.0 / (1UL << 53)), u2 = (Next(ref s) >> 11) * (1.0 / (1UL << 53));
+            double r = Math.Sqrt(-2 * Math.Log(u1));
+            dst[c * frames + t] = (float)(r * Math.Cos(2 * Math.PI * u2));
+            dst[(c + 1) * frames + t] = (float)(r * Math.Sin(2 * Math.PI * u2));
+        }
+        static ulong Next(ref ulong x)
+        {
+            ulong z = x += 0x9E3779B97F4A7C15UL;
+            z = (z ^ (z >> 30)) * 0xBF58476D1CE4E5B9UL; z = (z ^ (z >> 27)) * 0x94D049BB133111EBUL;
+            return z ^ (z >> 31);
+        }
     }
 
     /// <summary>Taxa e hop gravados no .onnx por export_models.py; null em exportações antigas (assumidas 40 kHz).</summary>
@@ -101,28 +128,40 @@ public sealed class RvcSynthesizer : IDisposable
     }
 
     /// <summary>Sintetiza os frames [skipHead, skipHead+returnLength) usando todo o contexto.</summary>
-    public float[] Synthesize(float[] feats, int frames, long[] pitch, float[] pitchf, int speakerId, int skipHead, int returnLength)
+    /// <param name="noiseStartFrame">Índice absoluto (no fluxo) do primeiro frame da janela. Quando informado, o ruído do
+    /// prior é função do instante absoluto: janelas sobrepostas usam o mesmo ruído no mesmo instante e as partes que o
+    /// SOLA mistura ficam coerentes. Sem ele, ruído novo a cada chamada.</param>
+    /// <param name="phase0">Fase da fundamental (ciclos, 0..1) no início do frame <paramref name="skipHead"/>; ignorada por
+    /// modelos sem a entrada <c>phase0</c>.</param>
+    public float[] Synthesize(float[] feats, int frames, long[] pitch, float[] pitchf, int speakerId, int skipHead, int returnLength,
+                              long? noiseStartFrame = null, float phase0 = 0)
     {
         if (feats.Length != frames * ContentVecExtractor.Dim) throw new ArgumentException("feats com tamanho incorreto");
         if (skipHead < 0 || skipHead + returnLength > frames) throw new ArgumentOutOfRangeException(nameof(returnLength));
-        var rnd = new float[192 * frames];
-        for (int i = 0; i < rnd.Length; i += 2)
-        {   // Box-Muller
-            double u1 = 1.0 - _rng.NextDouble(), u2 = _rng.NextDouble();
-            double r = Math.Sqrt(-2 * Math.Log(u1));
-            rnd[i] = (float)(r * Math.Cos(2 * Math.PI * u2));
-            if (i + 1 < rnd.Length) rnd[i + 1] = (float)(r * Math.Sin(2 * Math.PI * u2));
-        }
+        var rnd = new float[NoiseChannels * frames];
+        if (noiseStartFrame is long n0)
+            for (int t = 0; t < frames; t++) FrameNoise(_seed, n0 + t, rnd, t, frames);
+        else
+            for (int i = 0; i < rnd.Length; i += 2)
+            {   // Box-Muller
+                double u1 = 1.0 - _rng.NextDouble(), u2 = _rng.NextDouble();
+                double r = Math.Sqrt(-2 * Math.Log(u1));
+                rnd[i] = (float)(r * Math.Cos(2 * Math.PI * u2));
+                if (i + 1 < rnd.Length) rnd[i + 1] = (float)(r * Math.Sin(2 * Math.PI * u2));
+            }
         using var vPhone = OrtValue.CreateTensorValueFromMemory(feats, [1, frames, ContentVecExtractor.Dim]);
         using var vLen = OrtValue.CreateTensorValueFromMemory(new long[] { frames }, [1]);
         using var vPitch = OrtValue.CreateTensorValueFromMemory(pitch, [1, frames]);
         using var vPitchf = OrtValue.CreateTensorValueFromMemory(pitchf, [1, frames]);
         using var vSid = OrtValue.CreateTensorValueFromMemory(new long[] { speakerId }, [1]);
-        using var vRnd = OrtValue.CreateTensorValueFromMemory(rnd, [1, 192, frames]);
+        using var vRnd = OrtValue.CreateTensorValueFromMemory(rnd, [1, NoiseChannels, frames]);
         using var vSkip = OrtValue.CreateTensorValueFromMemory(new long[] { skipHead }, [1]);
         using var vRet = OrtValue.CreateTensorValueFromMemory(new long[] { returnLength }, [1]);
+        using var vPhase = OrtValue.CreateTensorValueFromMemory(new float[] { phase0 }, [1]);
         using var ro = new RunOptions();
-        using var res = _s.Run(ro, RequiredInputs, [vPhone, vLen, vPitch, vPitchf, vSid, vRnd, vSkip, vRet], ["audio"]);
+        using var res = HasPhaseInput
+            ? _s.Run(ro, [.. RequiredInputs, PhaseInput], [vPhone, vLen, vPitch, vPitchf, vSid, vRnd, vSkip, vRet, vPhase], ["audio"])
+            : _s.Run(ro, RequiredInputs, [vPhone, vLen, vPitch, vPitchf, vSid, vRnd, vSkip, vRet], ["audio"]);
         return res[0].GetTensorDataAsSpan<float>().ToArray();
     }
 

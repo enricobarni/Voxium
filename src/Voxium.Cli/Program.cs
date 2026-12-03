@@ -46,6 +46,7 @@ public static class Program
           selftest verifica modelos, inferência e dispositivos
           convert  --in entrada.wav --out saida.wav [--voice id] [--speaker n] [--pitch st] [--backend cpu|dml] [--profile ...] [--f0 ...]
         opções comuns: --models <pasta>  (padrão: ./models ao lado do executável ou na raiz do repositório)
+        ajustes de experimento: --context ms --crossfade ms --lookahead ms (convert/bench/live), --noise random (convert), --jitter ms (live)
         """);
 
     internal static string ModelsDir(Options o)
@@ -71,7 +72,12 @@ public static class Program
             "low" => LatencyProfile.LowLatency, "quality" => LatencyProfile.Quality, _ => LatencyProfile.Balanced,
         };
         int? block = o.Get("block") is { } b ? int.Parse(b) : null;
-        return StreamingConfig.ForProfile(p, block) with { OutputSampleRate = outRate };
+        var cfg = StreamingConfig.ForProfile(p, block) with { OutputSampleRate = outRate };
+        // ajustes finos para experimentos de qualidade (nao expostos no app)
+        if (o.Get("context") is { } c) cfg = cfg with { ContextMs = int.Parse(c) };
+        if (o.Get("crossfade") is { } x) cfg = cfg with { CrossfadeMs = int.Parse(x) };
+        if (o.Get("lookahead") is { } la) cfg = cfg with { LookaheadMs = int.Parse(la) };
+        return cfg;
     }
 
     internal static OrtSessionFactory Factory(Options o) => new(
@@ -189,6 +195,7 @@ public static class Program
             ModelsDir = models, Backend = Factory(o).Backend, Threads = Factory(o).Threads, Streaming = cfg,
             F0 = o.Get("f0") == "yin" ? F0Method.Yin : F0Method.Rmvpe, MuteOutput = o.Get("mute") != null,
             InputFile = o.Get("input-file"),
+            JitterBufferMs = o.Get("jitter") is { } j ? int.Parse(j) : new EngineOptions().JitterBufferMs,
         });
         var voice = Voice(models, o);
         eng.SelectVoiceAsync(new VoiceEntry(voice, voice.SpeakerId, voice.Name)).GetAwaiter().GetResult();
@@ -223,6 +230,7 @@ public static class Program
         var voice = Voice(models, o);
         var cfg = Config(o, 48000);
         using var conv = RvcStreamingConverter.Create(shared, voice, cfg);
+        conv.CoherentNoise = o.Get("noise") != "random";
         conv.Params = new ConversionParams
         {
             SpeakerId = o.Get("speaker") is { } s ? int.Parse(s) : voice.SpeakerId,

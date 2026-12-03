@@ -163,6 +163,13 @@ public sealed class VoicePipeline : IDisposable
         return Math.Min(s[i], _blockMs * 0.9);
     }
 
+    /// <summary>Espera (sem CPU) até o atraso de entrega comum a todos os blocos convertidos.</summary>
+    private void HoldUntil(Stopwatch sw)
+    {
+        double left = HoldMs() - sw.Elapsed.TotalMilliseconds;
+        if (left > 1) Thread.Sleep(TimeSpan.FromMilliseconds(left));
+    }
+
     private void UpdateEffects()
     {
         var e = Effects;
@@ -203,6 +210,7 @@ public sealed class VoicePipeline : IDisposable
                     conv.Process(blk16, wet);
                     _voicedMs.Add(sw.Elapsed.TotalMilliseconds);
                     if (_voicedMs.Count > 20) _voicedMs.RemoveAt(0);
+                    HoldUntil(sw); // fase de entrega constante: a variação da inferência não chega à saída
                 }
                 else
                 {
@@ -210,9 +218,7 @@ public sealed class VoicePipeline : IDisposable
                     // Atraso constante: um bloco com voz sai ~1 inferência depois do fim do bloco; se o silencioso
                     // saísse na hora, na volta da fala o intervalo entre saídas seria bloco + inferência e a fila
                     // esvaziaria (corte audível). Segura até o p95 recente das inferências — espera, sem custo de CPU.
-                    double hold = HoldMs();
-                    double left = hold - sw.Elapsed.TotalMilliseconds;
-                    if (left > 1) Thread.Sleep(TimeSpan.FromMilliseconds(left));
+                    HoldUntil(sw);
                 }
             }
             else conv.PushSilence(blk16, wet); // mantém o contexto atualizado mesmo em bypass

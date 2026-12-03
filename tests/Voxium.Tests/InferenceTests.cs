@@ -86,12 +86,40 @@ public class InferenceTests(ModelFixture fx) : IClassFixture<ModelFixture>
     }
 
     [Fact]
-    public void Legacy_export_without_declared_format_is_treated_as_40k()
+    public void Prior_noise_is_a_deterministic_function_of_absolute_frame()
+    {
+        // mesmo instante absoluto -> mesmo ruído em qualquer janela; instantes diferentes -> ruídos independentes
+        var a = new float[RvcSynthesizer.NoiseChannels * 3]; var b = new float[RvcSynthesizer.NoiseChannels * 2];
+        for (int t = 0; t < 3; t++) RvcSynthesizer.FrameNoise(1234, 100 + t, a, t, 3);
+        for (int t = 0; t < 2; t++) RvcSynthesizer.FrameNoise(1234, 101 + t, b, t, 2);
+        for (int c = 0; c < RvcSynthesizer.NoiseChannels; c++)
+        {
+            Assert.Equal(a[c * 3 + 1], b[c * 2 + 0]);
+            Assert.Equal(a[c * 3 + 2], b[c * 2 + 1]);
+        }
+        var many = new float[RvcSynthesizer.NoiseChannels * 500];
+        for (int t = 0; t < 500; t++) RvcSynthesizer.FrameNoise(7, t, many, t, 500);
+        double mean = many.Average(v => (double)v), sd = Math.Sqrt(many.Average(v => (v - mean) * (v - mean)));
+        Assert.InRange(mean, -0.02, 0.02);
+        Assert.InRange(sd, 0.97, 1.03);
+        Assert.NotEqual(many[0], many[1]); // frames vizinhos não se repetem
+    }
+
+    [Fact]
+    public void Current_exports_accept_phase_input()
     {
         TestPaths.RequireModels();
         using var s = new RvcSynthesizer(fx.Shared!.Factory, fx.Voice!.ModelPath);
-        Assert.Null(s.DeclaredFormat);
+        Assert.True(s.HasPhaseInput, "voxium-base exportado sem a entrada phase0: reexporte com tools/model-prep/export_models.py");
+    }
+
+    [Fact]
+    public void Base_voice_declares_40k_and_legacy_exports_default_to_40k()
+    {
+        TestPaths.RequireModels();
+        using var s = new RvcSynthesizer(fx.Shared!.Factory, fx.Voice!.ModelPath);
         Assert.Equal((40000, 400), (s.SampleRate, s.Hop));
+        Assert.True(s.DeclaredFormat is null or (40000, 400)); // exportação antiga (sem metadados) ou atual
     }
 
     [Fact]
@@ -162,13 +190,14 @@ public class InferenceTests(ModelFixture fx) : IClassFixture<ModelFixture>
     }
 
     [Theory]
-    [InlineData(0.0)]
-    [InlineData(5.0)]
-    [InlineData(-4.0)]
-    public void Streaming_conversion_preserves_pitch_contour_and_content(double semitones)
+    [InlineData(0.0, 0)]
+    [InlineData(5.0, 0)]
+    [InlineData(-4.0, 0)]
+    [InlineData(5.0, 120)]
+    public void Streaming_conversion_preserves_pitch_contour_and_content(double semitones, int lookaheadMs)
     {
         TestPaths.RequireModels();
-        var cfg = StreamingConfig.ForProfile(LatencyProfile.Balanced) with { OutputSampleRate = 16000 };
+        var cfg = StreamingConfig.ForProfile(LatencyProfile.Balanced) with { OutputSampleRate = 16000, LookaheadMs = lookaheadMs };
         using var conv = RvcStreamingConverter.Create(fx.Shared!, fx.Voice!, cfg);
         conv.Params = new ConversionParams { SpeakerId = fx.Voice!.SpeakerId, PitchSemitones = semitones };
         var output = conv.ConvertAll(fx.Speech);
@@ -181,6 +210,7 @@ public class InferenceTests(ModelFixture fx) : IClassFixture<ModelFixture>
         var f0Out = fx.Shared!.Rmvpe.Compute(output);
         var (lag, med, n) = AlignF0(f0In, f0Out, semitones);
         Assert.True(med < 50, $"erro mediano de F0 {med:F1} cents (lag {lag}, {n} frames)");
+        Assert.True(Math.Abs(lag) <= 3, $"ConvertAll desalinhado: lag {lag} frames de 10 ms (lookahead {lookaheadMs} ms)");
 
         // conteúdo: features ContentVec da saída se parecem mais com a entrada alinhada do que desalinhada
         var cIn = fx.Shared!.ContentVec.Extract(fx.Speech, out int fi);

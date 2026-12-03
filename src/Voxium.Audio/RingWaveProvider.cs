@@ -21,6 +21,7 @@ public sealed class RingWaveProvider : IWaveProvider
     public int QueueFloorFrames => Volatile.Read(ref _floor);
     private int _floor, _winMin = int.MaxValue, _winFrames;
     private bool _playing;
+    private int _waited; // quadros de silêncio já entregues com dados na fila, esperando o pré-buffer
 
     public RingWaveProvider(RingBuffer ring, int sampleRate, int channels)
     {
@@ -45,10 +46,15 @@ public sealed class RingWaveProvider : IWaveProvider
         if (q < _winMin) _winMin = q;
         _winFrames += frames;
         if (_winFrames >= WaveFormat.SampleRate) { Volatile.Write(ref _floor, _winMin); _winMin = int.MaxValue; _winFrames = 0; }
-        // Pré-buffer: só toca quando há um colchão acumulado; após underrun, volta a acumular.
-        if (_playing || _ring.Count >= frames + PrebufferFrames)
+        // Pré-buffer por tempo: com dados na fila, espera PrebufferFrames antes de tocar (e de novo após um underrun).
+        // Os blocos chegam em pedaços grandes; esperar por contagem não criaria folga nenhuma.
+        if (!_playing)
         {
-            _playing = true;
+            if (_ring.Count == 0) _waited = 0;
+            else if ((_waited += frames) >= PrebufferFrames) { _playing = true; _waited = 0; }
+        }
+        if (_playing)
+        {
             got = _ring.Read(_mono.AsSpan(0, frames));
             Started = true;
         }

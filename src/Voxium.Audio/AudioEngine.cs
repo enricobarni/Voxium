@@ -24,6 +24,9 @@ public sealed record EngineOptions
     public F0Method F0 { get; init; } = F0Method.Rmvpe;
     public int CaptureBufferMs { get; init; } = 20;
     public int RenderLatencyMs { get; init; } = 40;
+    /// <summary>Folga da fila de saída contra a variação do tempo de inferência: ao (re)começar, a saída espera este
+    /// tempo com dados já na fila antes de tocar. Mais folga = menos cortes, mais latência.</summary>
+    public int JitterBufferMs { get; init; } = 80;
     /// <summary>Não envia áudio ao dispositivo de saída (útil em testes); a cadeia continua rodando.</summary>
     public bool MuteOutput { get; init; }
     /// <summary>Em vez do microfone, toca este arquivo (em loop, 1 s de silêncio entre repetições) em ritmo de
@@ -127,7 +130,7 @@ public sealed class AudioEngine : IDisposable
         }
 
         var outDev = AudioDevices.Open(opt.OutputDeviceId, capture: false);
-        (_out, _outProv, _outBridge) = OpenOutput(outDev, Pipeline.Output, opt.RenderLatencyMs, opt.Streaming.BlockMs);
+        (_out, _outProv, _outBridge) = OpenOutput(outDev, Pipeline.Output, opt.RenderLatencyMs, opt.Streaming.BlockMs, opt.JitterBufferMs);
         _outProv.Muted = opt.MuteOutput;
         string? monitorError = null;
         if (opt.MonitorDeviceId != null)
@@ -135,7 +138,7 @@ public sealed class AudioEngine : IDisposable
             try
             {
                 var monDev = AudioDevices.Open(opt.MonitorDeviceId, capture: false);
-                (_mon, _monProv, _monBridge) = OpenOutput(monDev, Pipeline.Monitor, opt.RenderLatencyMs, opt.Streaming.BlockMs);
+                (_mon, _monProv, _monBridge) = OpenOutput(monDev, Pipeline.Monitor, opt.RenderLatencyMs, opt.Streaming.BlockMs, opt.JitterBufferMs);
             }
             catch (Exception e) { monitorError = e.Message; _mon = null; _monProv = null; _monBridge = null; } // monitor é opcional
         }
@@ -214,7 +217,7 @@ public sealed class AudioEngine : IDisposable
         }
     }
 
-    private static (WasapiOut, RingWaveProvider, OutputBridge) OpenOutput(MMDevice dev, RingBuffer src48, int latencyMs, int blockMs)
+    private static (WasapiOut, RingWaveProvider, OutputBridge) OpenOutput(MMDevice dev, RingBuffer src48, int latencyMs, int blockMs, int jitterMs)
     {
         WaveFormat mix;
         using (var ac = dev.CreateAudioClient()) mix = ac.MixFormat;
@@ -223,10 +226,12 @@ public sealed class AudioEngine : IDisposable
         // o próprio consumidor descarta o excesso (mantém o anel SPSC: só o consumidor move o índice de leitura).
         var prov = new RingWaveProvider(bridge.DeviceRing, mix.SampleRate, mix.Channels)
         {
-            PrebufferFrames = mix.SampleRate / 20, // 50 ms
-            // teto = 1 bloco + 80 ms de folga para variação da inferência: a saída chega em pedaços de 1 bloco,
-            // então a fila não precisa reter mais que isso (antes 1,5 bloco deixava ~150 ms extras de atraso)
-            MaxQueuedFrames = Math.Min(bridge.DeviceRing.Capacity / 2, (int)((blockMs + 80) * mix.SampleRate / 1000.0)),
+            // a saída só começa jitterMs depois de haver dados: a fila fica com ~jitterMs de folga logo antes de cada
+            // bloco novo (antes o pré-buffer era por contagem, satisfeito na hora por um bloco inteiro: folga ~0 e
+            // qualquer inferência 20-40 ms mais lenta virava corte)
+            PrebufferFrames = (int)(jitterMs * mix.SampleRate / 1000.0),
+            // teto = 1 bloco + folga + 60 ms de margem para a deriva do atraso de entrega (p95 recente)
+            MaxQueuedFrames = Math.Min(bridge.DeviceRing.Capacity / 2, (int)((blockMs + jitterMs + 60) * mix.SampleRate / 1000.0)),
         };
         var w = new WasapiOut(dev, AudioClientShareMode.Shared, true, latencyMs);
         w.Init(prov);
@@ -277,7 +282,12 @@ public sealed class AudioEngine : IDisposable
         Task<RvcStreamingConverter> create;
         lock (_creates)
         {
-            create = Task.Run(() => RvcStreamingConverter.Create(shared, voice.Model, cfg));
+            create = Task.Run(() =>
+            {
+                var c = RvcStreamingConverter.Create(shared, voice.Model, cfg);
+                c.WarmUp(); // fora da thread de áudio: o 1º bloco real não sai lento nem fixa a fase da saída
+                return c;
+            });
             _creates.Add(create); // Start/Dispose esperam todas antes de liberar as sessões compartilhadas
         }
         var conv = await create;

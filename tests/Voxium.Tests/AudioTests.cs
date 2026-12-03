@@ -191,6 +191,33 @@ public class RingWaveProviderTests
     }
 
     [Fact]
+    public void Prebuffer_waits_by_time_so_queue_keeps_slack_and_rewaits_after_underrun()
+    {
+        // um bloco inteiro (300 ms) chega de uma vez: o pré-buffer por contagem tocaria na hora (folga ~0);
+        // por tempo, a saída espera 80 ms com dados na fila antes de começar
+        var ring = new RingBuffer(48000);
+        var prov = new RingWaveProvider(ring, 48000, 1) { PrebufferFrames = 3840 };
+        var buf = new byte[480 * 4]; // 10 ms
+        ring.Write(Enumerable.Repeat(1f, 14400).ToArray());
+        for (int i = 0; i < 7; i++)
+        {
+            prov.Read(buf);
+            Assert.Equal(0f, BitConverter.ToSingle(buf, 0));
+            Assert.Equal(14400, ring.Count);
+        }
+        prov.Read(buf); // 8º: completou 80 ms de espera
+        Assert.Equal(1f, BitConverter.ToSingle(buf, 0));
+        Assert.Equal(14400 - 480, ring.Count);
+        while (ring.Count > 0) prov.Read(buf);
+        prov.Read(buf);
+        Assert.Equal(1, prov.Underruns);
+        ring.Write(Enumerable.Repeat(1f, 14400).ToArray());
+        for (int i = 0; i < 7; i++) { prov.Read(buf); Assert.Equal(14400, ring.Count); } // espera de novo
+        prov.Read(buf);
+        Assert.Equal(14400 - 480, ring.Count);
+    }
+
+    [Fact]
     public void Within_limit_nothing_is_dropped()
     {
         var ring = new RingBuffer(48000);
