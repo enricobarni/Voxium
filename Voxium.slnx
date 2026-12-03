@@ -2,6 +2,7 @@
   <Folder Name="/src/">
     <Project Path="src/Voxium.Core/Voxium.Core.csproj" />
     <Project Path="src/Voxium.Inference/Voxium.Inference.csproj" />
+    <Project Path="src/Voxium.Cli/Voxium.Cli.csproj" />
   </Folder>
   <Folder Name="/tests/">
     <Project Path="tests/Voxium.Tests/Voxium.Tests.csproj" />
