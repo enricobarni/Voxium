@@ -85,10 +85,16 @@ public static class SettingsStore
     {
         s.Effects ??= new();
         s.Hotkeys ??= new();
+        s.Hotkeys.Voices ??= new();
         s.Soundboard ??= new();
         s.Soundboard.RemoveAll(x => x is null || string.IsNullOrWhiteSpace(x.Path));
         s.Threads = Math.Clamp(s.Threads, 1, Environment.ProcessorCount);
         s.Language ??= "pt-BR";
+        // enums fora da faixa (número arbitrário no JSON) voltam ao padrão
+        var d = new AppSettings();
+        if (!Enum.IsDefined(s.Backend)) s.Backend = d.Backend;
+        if (!Enum.IsDefined(s.F0)) s.F0 = d.F0;
+        if (!Enum.IsDefined(s.Profile)) s.Profile = d.Profile;
         return s;
     }
 
