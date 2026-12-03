@@ -77,7 +77,7 @@ public sealed class VoiceLibrary
         for (int n = 2; System.IO.Directory.Exists(dir); n++) dir = Path.Combine(Root, $"{id}-{n}");
         System.IO.Directory.CreateDirectory(dir);
         File.Copy(onnxPath, Path.Combine(dir, "model.onnx"));
-        var info = template with { Name = name, Id = Path.GetFileName(dir), Directory = dir, Source = Path.GetFileName(onnxPath) };
+        var info = template with { Name = name, Id = Path.GetFileName(dir), Directory = dir, Source = template.Source ?? Path.GetFileName(onnxPath) };
         File.WriteAllText(Path.Combine(dir, "voice.json"), JsonSerializer.Serialize(info, Json));
         return info;
     }

@@ -86,6 +86,52 @@ public class InferenceTests(ModelFixture fx) : IClassFixture<ModelFixture>
     }
 
     [Fact]
+    public void Legacy_export_without_declared_format_is_treated_as_40k()
+    {
+        TestPaths.RequireModels();
+        using var s = new RvcSynthesizer(fx.Shared!.Factory, fx.Voice!.ModelPath);
+        Assert.Null(s.DeclaredFormat);
+        Assert.Equal((40000, 400), (s.SampleRate, s.Hop));
+    }
+
+    [Fact]
+    public void Model_48k_uses_declared_format_even_if_voice_json_says_40k()
+    {
+        TestPaths.RequireModels();
+        // modelos 48k de terceiros não são versionados: o teste roda se houver um convertido localmente
+        var v48 = new VoiceLibrary(Path.Combine(TestPaths.Models, "voices")).Scan().FirstOrDefault(v => v.SampleRate == 48000);
+        Assert.SkipWhen(v48 == null, "nenhuma voz 48 kHz em models/voices (converta com export_models.py --convert)");
+        using var s = new RvcSynthesizer(fx.Shared!.Factory, v48!.ModelPath, sampleRate: 40000, hop: 400);
+        Assert.Equal((48000, 480), s.DeclaredFormat);
+        Assert.Equal(48000, s.SampleRate);
+        int T = 40; var feats = new float[T * 768];
+        var y = s.Synthesize(feats, T, Enumerable.Repeat(60L, T).ToArray(), Enumerable.Repeat(150f, T).ToArray(), 0, 10, 20);
+        Assert.Equal(20 * 480, y.Length);
+    }
+
+    [Theory]
+    [InlineData("48000", "480", 48000, 480)]
+    [InlineData("40000", "400", 40000, 400)]
+    public void Parses_declared_format(string sr, string hop, int esr, int ehop) =>
+        Assert.Equal((esr, ehop), RvcSynthesizer.ParseDeclaredFormat(new Dictionary<string, string> { ["voxium.sample_rate"] = sr, ["voxium.hop"] = hop }));
+
+    [Theory]
+    [InlineData("48000", "400")]   // frame != 10 ms
+    [InlineData("48000", null)]    // só um dos campos
+    [InlineData("abc", "480")]
+    [InlineData("96000", "960")]   // acima de 48 kHz
+    public void Rejects_invalid_declared_format(string? sr, string? hop)
+    {
+        var meta = new Dictionary<string, string>();
+        if (sr != null) meta["voxium.sample_rate"] = sr;
+        if (hop != null) meta["voxium.hop"] = hop;
+        Assert.Throws<InvalidDataException>(() => RvcSynthesizer.ParseDeclaredFormat(meta));
+    }
+
+    [Fact]
+    public void No_declared_format_returns_null() => Assert.Null(RvcSynthesizer.ParseDeclaredFormat(new Dictionary<string, string>()));
+
+    [Fact]
     public void Rejects_incompatible_onnx_model()
     {
         TestPaths.RequireModels();

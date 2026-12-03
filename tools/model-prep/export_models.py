@@ -20,6 +20,7 @@ import shutil
 import sys
 
 import numpy as np
+import onnx
 import onnxruntime as ort
 import torch
 
@@ -82,7 +83,10 @@ def load_synth(state, cfg):
     return net.eval()
 
 
-def export_synth(net, path, sid_default, meta):
+def export_synth(net, path, sid_default, meta, sr=40000, hop=400):
+    """hop = produto de upsample_rates (amostras por frame de 10 ms): 400 em 40 kHz, 480 em 48 kHz."""
+    if sr != hop * 100:
+        raise SystemExit(f"taxa {sr} Hz incompatível com hop {hop} (esperado frames de 10 ms)")
     model = RvcInfer(net).eval()
     T = 200
     phone = torch.randn(1, T, 768)
@@ -99,6 +103,11 @@ def export_synth(net, path, sid_default, meta):
         input_names=["phone", "phone_lengths", "pitch", "pitchf", "sid", "rnd", "skip_head", "return_length"], output_names=["audio"],
         dynamic_axes={"phone": {1: "T"}, "pitch": {1: "T"}, "pitchf": {1: "T"}, "rnd": {2: "T"}, "audio": {2: "S"}},
     )
+    # formato declarado no próprio grafo: a importação pelo app lê daqui (o voice.json não acompanha o .onnx)
+    proto = onnx.load(path)
+    for k, v in (("voxium.sample_rate", sr), ("voxium.hop", hop)):
+        proto.metadata_props.add(key=k, value=str(v))
+    onnx.save(proto, path)
     with torch.no_grad():
         ref = model(phone, lengths, pitch, nsff0, sid, rnd, skip, ret).numpy().ravel()
     sess = ort.InferenceSession(path, providers=["CPUExecutionProvider"])
@@ -108,13 +117,13 @@ def export_synth(net, path, sid_default, meta):
     part = sess.run(None, {"phone": phone.numpy(), "phone_lengths": lengths.numpy(), "pitch": pitch.numpy(),
                            "pitchf": nsff0.numpy(), "sid": sid.numpy(), "rnd": rnd.numpy(),
                            "skip_head": np.array([150]), "return_length": np.array([30])})[0].ravel()
-    if part.size != 30 * 400:
+    if part.size != 30 * hop:
         raise RuntimeError(f"skip_head/return_length incorreto: {part.size}")
     corr = float(np.corrcoef(ref, got)[0, 1])
-    print(f"  {os.path.basename(os.path.dirname(path))}: samples={got.size} (esperado {T * 400}) corr(torch,onnx)={corr:.5f}")
-    if got.size != T * 400 or corr < 0.99:
+    print(f"  {os.path.basename(os.path.dirname(path))}: samples={got.size} (esperado {T * hop}) corr(torch,onnx)={corr:.5f}")
+    if got.size != T * hop or corr < 0.99:
         raise RuntimeError("validação ONNX falhou")
-    meta = dict(meta, streaming=True, sample_rate=40000, hop=400, feature_dim=768, version="v2", f0=True,
+    meta = dict(meta, streaming=True, sample_rate=sr, hop=hop, feature_dim=768, version="v2", f0=True,
                 onnx_sha256=sha256(path), validation_corr=round(corr, 5))
     with open(os.path.join(os.path.dirname(path), "voice.json"), "w", encoding="utf-8") as f:
         json.dump(meta, f, indent=2, ensure_ascii=False)
@@ -154,6 +163,8 @@ def main():
     ap.add_argument("--speakers", default="0,4,9,13,20,31")
     ap.add_argument("--convert", help="modelo RVC v2 (.pth) do usuário a converter")
     ap.add_argument("--name", help="nome da voz convertida")
+    ap.add_argument("--license", help="licença do modelo convertido (vai para voice.json)")
+    ap.add_argument("--source", help="origem do modelo convertido (vai para voice.json)")
     a = ap.parse_args()
     torch.manual_seed(0)
 
@@ -166,10 +177,16 @@ def main():
             raise SystemExit("apenas modelos RVC v2 com F0 são suportados nesta versão")
         net = load_synth(ck["weight"], cfg)
         name = a.name or os.path.splitext(os.path.basename(a.convert))[0]
+        sr = cfg["sr"]  # o RVC grava ora número (48000), ora rótulo ("48k")
+        sr = {"32k": 32000, "40k": 40000, "48k": 48000}.get(sr, sr) if isinstance(sr, str) else sr
+        try:
+            sr = int(sr)
+        except ValueError:
+            raise SystemExit(f"taxa de amostragem desconhecida no checkpoint: {cfg['sr']!r}")
+        hop = int(np.prod(cfg["upsample_rates"]))
         export_synth(net, os.path.join(OUT, "voices", name, "model.onnx"), 0,
-                     dict(name=name, speaker_id=0, source=os.path.basename(a.convert), license="ver origem do modelo"))
-        if cfg["sr"] != 40000:
-            print("aviso: taxa != 40k; voice.json deve ser ajustado manualmente")
+                     dict(name=name, speaker_id=0, source=a.source or os.path.basename(a.convert),
+                          license=a.license or "ver origem do modelo"), sr=sr, hop=hop)
         return
 
     if not a.skip_contentvec:

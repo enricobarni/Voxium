@@ -95,6 +95,10 @@ public class VoiceLibraryTests
             Assert.Equal("minha-voz", v1.Id);
             Assert.Equal("minha-voz-2", v2.Id);
             Assert.Equal(2, lib.Scan().Count);
+            Assert.Equal(Path.GetFileName(src), v1.Source); // sem origem no template: nome do arquivo
+            var v3 = lib.Import(src, "48k", new VoiceInfo { SampleRate = 48000, Hop = 480, Source = "hf:x/y", License = "MIT" });
+            var back = lib.Scan().Single(v => v.Id == v3.Id);
+            Assert.Equal((48000, 480, "hf:x/y", "MIT"), (back.SampleRate, back.Hop, back.Source, back.License));
         }
         finally { if (Directory.Exists(root)) Directory.Delete(root, true); File.Delete(src); }
     }

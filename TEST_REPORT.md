@@ -121,7 +121,29 @@ Agente verificador em contexto separado, comandos literais a partir de `C:\Voxiu
 Após as correções da segunda rodada: `dotnet test` 59/59 exit 0 e `build\build.ps1 -SkipTests` exit 0
 (`SELFTEST OK`, ZIP regenerado; `Voxium.exe` SHA-256 `e0754bd4…3884004`).
 
-## 6. Limitações dos testes
+## 6. Vozes femininas de terceiros (avaliação objetiva, 2026-12-03)
+
+Entrada masculina sintetizada (SAPI "David", F0 ~87 Hz) convertida com `voxium-cli convert` (mesmo motor do app).
+Referências: David (masculina) e Zira (feminina) falando o mesmo texto. Métricas: P(feminino) de dois
+classificadores wav2vec2 independentes (A = `alefiury/wav2vec2-large-xlsr-53-gender-recognition-librispeech`,
+B = `prithivMLmods/Common-Voice-Gender-Detection`, ambos Apache-2.0), F0 pelo RMVPE, formantes F2/F3 por LPC e
+WER do reconhecedor en-US do Windows em dois textos (o reconhecedor erra 11–22% até nas vozes TTS originais).
+
+| Voz | P(fem) A / B | F0 (Hz) | F2 / F3 (Hz) | WER texto 1 / 2 |
+|---|---|---|---|---|
+| David (entrada) | 0,001 / 0,001 | 87 | 1430–1553 / 2431–2451 | 5% / 11% |
+| Zira (referência feminina) | 0,999 / 0,99 | 174–176 | 1811–1936 / 3106–3116 | 16% / 22% |
+| feminina-narradora, +8…+12 st | 0,999 / 0,996 | 136–176 | 1853–2075 / 3003–3066 | 11–27% / 43–46% |
+| feminina-us-1, +8 st | 0,999 / 0,996 | 138–141 | 1676–1897 / 2930–2938 | 16% / 35% |
+| Voxium Base timbres 4 e 31, +12 st | 0,999 / 0,988 | 172–176 | 1652–1851 / 2837–2916 | 3% / 11–14% |
+
+Leitura: as duas vozes de terceiros tornam o timbre feminino (formantes no nível da referência, classificadas
+como femininas até com tom 0), ao custo de inteligibilidade menor. O caminho 48 kHz do motor foi conferido:
+duração da saída igual à da entrada e F0 de saída = entrada + transposição (88,7 Hz com 0 st; 176 Hz com +12 st).
+Custo: síntese 48 kHz ~20% mais lenta (total por bloco +12–16%) medido alternando as vozes na mesma condição.
+Qualidade perceptual não foi avaliada por ouvintes.
+
+## 7. Limitações dos testes
 
 - Não há testes automatizados de UI (somente captura + navegação scriptada); a lógica de view-model é coberta
   indiretamente.

@@ -2,6 +2,7 @@ using System.Collections.ObjectModel;
 using System.ComponentModel;
 using System.Diagnostics;
 using System.IO;
+using System.Text.Json;
 using System.Windows;
 using System.Windows.Data;
 using System.Windows.Threading;
@@ -198,10 +199,20 @@ public sealed class MainViewModel : ObservableObject, IDisposable
         if (dlg.ShowDialog() != true) return;
         try
         {
-            // valida as entradas do grafo antes de copiar (rejeita modelos incompatíveis)
-            using (new RvcSynthesizer(new OrtSessionFactory(InferenceBackend.Cpu, 1), dlg.FileName)) { }
-            var name = Path.GetFileNameWithoutExtension(dlg.FileName);
-            _lib.Import(dlg.FileName, name, new VoiceInfo { Tags = ["Importada"], Streaming = true });
+            // valida as entradas do grafo antes de copiar (rejeita modelos incompatíveis) e lê a taxa declarada (40k/48k)
+            (int SampleRate, int Hop) fmt;
+            using (var syn = new RvcSynthesizer(new OrtSessionFactory(InferenceBackend.Cpu, 1), dlg.FileName)) fmt = (syn.SampleRate, syn.Hop);
+            // export_models.py grava voice.json ao lado do model.onnx: aproveita nome, licença e origem
+            VoiceInfo? side = null;
+            var sideJson = Path.Combine(Path.GetDirectoryName(dlg.FileName) ?? "", "voice.json");
+            try { if (File.Exists(sideJson)) side = JsonSerializer.Deserialize<VoiceInfo>(File.ReadAllText(sideJson), VoiceLibrary.Json); }
+            catch (Exception e) when (e is JsonException or IOException or UnauthorizedAccessException) { /* opcional: usa o nome do arquivo */ }
+            var name = !string.IsNullOrWhiteSpace(side?.Name) ? side!.Name.Trim() : Path.GetFileNameWithoutExtension(dlg.FileName);
+            _lib.Import(dlg.FileName, name, new VoiceInfo
+            {
+                Tags = ["Importada"], Streaming = true, SampleRate = fmt.SampleRate, Hop = fmt.Hop,
+                License = side?.License, Source = side?.Source,
+            });
             LoadVoices();
             Status = $"voz importada: {name}";
         }

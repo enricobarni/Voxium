@@ -22,6 +22,14 @@ original (Dubbing AI / HALO INTERACTIVE PTE. LTD.) é incluído ou redistribuíd
 
 Modelos de voz importados pelo usuário são de responsabilidade do usuário; o Voxium não baixa modelos de terceiros.
 
+Vozes de terceiros avaliadas (não versionadas; entram num build local apenas se estiverem em `models/voices`,
+e o `voice.json` de cada uma registra origem e licença):
+
+| Voz | Origem | Licença |
+|---|---|---|
+| `feminina-narradora` | HF `7TearZZZ/RVC2_Female_Storytelling_Narrating_700_Epoch_RVC2` (rev. `20635b8`), RVC v2 48 kHz | MIT (cartão do repositório) |
+| `feminina-us-1` | HF `Wismut/RVC_US_Female_1` (rev. `e75d780`), RVC v2 48 kHz | Apache-2.0 (cartão do repositório) |
+
 ## Ferramentas de desenvolvimento (não distribuídas)
 
 | Componente | Licença | Uso |
