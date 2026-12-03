@@ -58,7 +58,8 @@ exibida soma bloco + janelas + lookahead + inferência + fila de saída + dispos
 
 ### Vozes
 
-A versão inclui `Voxium Base` (seis timbres do modelo pré-treinado RVC v2 40 kHz). Para importar outra voz,
+A versão inclui `Voxium Base` (doze timbres do modelo pré-treinado RVC v2 40 kHz, seis deles femininos
+escolhidos entre os 109 do modelo: "Feminina 95", "Feminina 88"… — ver `TEST_REPORT.md` §8). Para importar outra voz,
 converta um `.pth` RVC v2 com F0 (40 kHz ou 48 kHz) para ONNX e use **Importar modelo…** apontando para o
 `model.onnx` gerado; o arquivo é validado antes de ser copiado e a taxa de amostragem é lida do próprio modelo:
 

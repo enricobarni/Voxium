@@ -9,6 +9,8 @@ public sealed record VoiceInfo
     [JsonPropertyName("name")] public string Name { get; init; } = "";
     [JsonPropertyName("speaker_id")] public int SpeakerId { get; init; }
     [JsonPropertyName("speakers")] public int[]? Speakers { get; init; }
+    /// <summary>Nomes exibidos, na ordem de <see cref="Speakers"/>; item ausente ou vazio cai no nome numerado.</summary>
+    [JsonPropertyName("speaker_names")] public string[]? SpeakerNames { get; init; }
     [JsonPropertyName("sample_rate")] public int SampleRate { get; init; } = 40000;
     [JsonPropertyName("hop")] public int Hop { get; init; } = 400;
     [JsonPropertyName("feature_dim")] public int FeatureDim { get; init; } = 768;
@@ -64,7 +66,10 @@ public sealed class VoiceLibrary
         {
             var spk = v.Speakers is { Length: > 0 } ? v.Speakers : [v.SpeakerId];
             for (int i = 0; i < spk.Length; i++)
-                res.Add(new VoiceEntry(v, spk[i], spk.Length > 1 ? $"{v.Name} {i + 1}" : v.Name));
+            {
+                string? named = v.SpeakerNames is { } n && i < n.Length && !string.IsNullOrWhiteSpace(n[i]) ? n[i].Trim() : null;
+                res.Add(new VoiceEntry(v, spk[i], named ?? (spk.Length > 1 ? $"{v.Name} {i + 1}" : v.Name)));
+            }
         }
         return res;
     }

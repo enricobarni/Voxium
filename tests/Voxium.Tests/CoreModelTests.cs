@@ -67,7 +67,7 @@ public class VoiceLibraryTests
         {
             var a = Path.Combine(root, "a"); Directory.CreateDirectory(a);
             File.WriteAllText(Path.Combine(a, "model.onnx"), "x");
-            File.WriteAllText(Path.Combine(a, "voice.json"), """{"name":"Base","speaker_id":3,"speakers":[3,7]}""");
+            File.WriteAllText(Path.Combine(a, "voice.json"), """{"name":"Base","speaker_id":3,"speakers":[3,7,9],"speaker_names":["","Clara"]}""");
             var b = Path.Combine(root, "b"); Directory.CreateDirectory(b);
             File.WriteAllText(Path.Combine(b, "voice.json"), "{}"); // sem model.onnx
             var c = Path.Combine(root, "c"); Directory.CreateDirectory(c);
@@ -75,8 +75,10 @@ public class VoiceLibraryTests
             File.WriteAllText(Path.Combine(c, "voice.json"), "{ ruim");
             var lib = new VoiceLibrary(root);
             var e = lib.Entries();
-            Assert.Equal(2, e.Count);
+            Assert.Equal(3, e.Count);
             Assert.Equal("a#7", e[1].Key);
+            // speaker_names: vazio ou ausente cai no nome numerado; preenchido substitui
+            Assert.Equal(new[] { "Base 1", "Clara", "Base 3" }, e.Select(x => x.DisplayName).ToArray());
         }
         finally { Directory.Delete(root, true); }
     }
