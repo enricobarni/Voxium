@@ -1,0 +1,190 @@
+"""Exporta os modelos abertos usados pelo Voxium para ONNX e valida numericamente contra o PyTorch.
+
+Entradas (baixadas por fetch_models.py, licença MIT, repositório lj1995/VoiceConversionWebUI):
+  models/_src/hubert_base/       ContentVec (formato Transformers)
+  models/_src/pretrained_v2/f0G40k.pth   gerador RVC v2 40 kHz pré-treinado
+  models/_src/rmvpe.onnx         extrator de F0 (já em ONNX; apenas copiado)
+Saídas em models/:
+  contentvec.onnx   audio16k [1,T] -> feats [1,T/320,768]
+  rmvpe.onnx        (cópia)
+  voices/<nome>/model.onnx + voice.json   sintetizadores RVC
+
+Uso:  python export_models.py [--skip-contentvec] [--speakers 0,5,12]
+Também converte um modelo RVC v2 de usuário:  python export_models.py --convert <arquivo.pth> --name <voz>
+"""
+import argparse
+import hashlib
+import json
+import os
+import shutil
+import sys
+
+import numpy as np
+import onnxruntime as ort
+import torch
+
+HERE = os.path.dirname(os.path.abspath(__file__))
+ROOT = os.path.abspath(os.path.join(HERE, "..", ".."))
+SRC = os.path.join(ROOT, "models", "_src")
+OUT = os.path.join(ROOT, "models")
+sys.path.insert(0, HERE)
+
+from rvc_pack.models import SynthesizerTrnMs768NSFsid  # noqa: E402
+
+# Configuração oficial do RVC v2 40k (configs/v1/40k.json no repositório RVC).
+V2_40K = dict(
+    spec_channels=1025, segment_size=32, inter_channels=192, hidden_channels=192, filter_channels=768,
+    n_heads=2, n_layers=6, kernel_size=3, p_dropout=0, resblock="1",
+    resblock_kernel_sizes=[3, 7, 11], resblock_dilation_sizes=[[1, 3, 5], [1, 3, 5], [1, 3, 5]],
+    upsample_rates=[10, 10, 2, 2], upsample_initial_channel=512, upsample_kernel_sizes=[16, 16, 4, 4],
+    spk_embed_dim=109, gin_channels=256, sr=40000,
+)
+
+
+def sha256(path):
+    h = hashlib.sha256()
+    with open(path, "rb") as f:
+        for b in iter(lambda: f.read(1 << 20), b""):
+            h.update(b)
+    return h.hexdigest()
+
+
+class RvcInfer(torch.nn.Module):
+    """Caminho de inferência do RVC com o ruído do prior como entrada explícita (determinístico e testável)."""
+
+    def __init__(self, net_g):
+        super().__init__()
+        self.net = net_g
+
+    def forward(self, phone, phone_lengths, pitch, nsff0, sid, rnd, skip_head, return_length):
+        # Streaming: encoder+flow veem todo o contexto; o decoder (parte cara) só gera
+        # os frames [skip_head, skip_head+return_length). Mesma técnica do modo realtime do RVC.
+        g = self.net.emb_g(sid).unsqueeze(-1)
+        m_p, logs_p, x_mask = self.net.enc_p(phone, pitch, phone_lengths)
+        z_p = (m_p + torch.exp(logs_p) * rnd * 0.66666) * x_mask
+        z = self.net.flow(z_p, x_mask, g=g, reverse=True)
+        end = skip_head + return_length
+        z = (z * x_mask)[:, :, skip_head[0]:end[0]]
+        f0 = nsff0[:, skip_head[0]:end[0]]
+        return self.net.dec(z, f0, g=g)
+
+
+def load_synth(state, cfg):
+    net = SynthesizerTrnMs768NSFsid(**cfg, is_half=False)
+    missing, unexpected = net.load_state_dict(state, strict=False)
+    missing = [k for k in missing if not k.startswith("enc_q")]
+    unexpected = [k for k in unexpected if not k.startswith("enc_q")]
+    if missing or unexpected:
+        raise RuntimeError(f"pesos incompatíveis: missing={missing[:5]} unexpected={unexpected[:5]}")
+    del net.enc_q
+    net.dec.remove_weight_norm()
+    net.flow.remove_weight_norm()
+    return net.eval()
+
+
+def export_synth(net, path, sid_default, meta):
+    model = RvcInfer(net).eval()
+    T = 200
+    phone = torch.randn(1, T, 768)
+    lengths = torch.tensor([T], dtype=torch.int64)
+    pitch = torch.randint(1, 255, (1, T), dtype=torch.int64)
+    nsff0 = torch.full((1, T), 180.0)  # tudo vozeado: ruído interno do SineGen fica mínimo
+    sid = torch.tensor([sid_default], dtype=torch.int64)
+    rnd = torch.randn(1, 192, T)
+    skip = torch.tensor([0], dtype=torch.int64)
+    ret = torch.tensor([T], dtype=torch.int64)
+    os.makedirs(os.path.dirname(path), exist_ok=True)
+    torch.onnx.export(
+        model, (phone, lengths, pitch, nsff0, sid, rnd, skip, ret), path, dynamo=False, opset_version=17,
+        input_names=["phone", "phone_lengths", "pitch", "pitchf", "sid", "rnd", "skip_head", "return_length"], output_names=["audio"],
+        dynamic_axes={"phone": {1: "T"}, "pitch": {1: "T"}, "pitchf": {1: "T"}, "rnd": {2: "T"}, "audio": {2: "S"}},
+    )
+    with torch.no_grad():
+        ref = model(phone, lengths, pitch, nsff0, sid, rnd, skip, ret).numpy().ravel()
+    sess = ort.InferenceSession(path, providers=["CPUExecutionProvider"])
+    got = sess.run(None, {"phone": phone.numpy(), "phone_lengths": lengths.numpy(), "pitch": pitch.numpy(),
+                          "pitchf": nsff0.numpy(), "sid": sid.numpy(), "rnd": rnd.numpy(),
+                          "skip_head": skip.numpy(), "return_length": ret.numpy()})[0].ravel()
+    part = sess.run(None, {"phone": phone.numpy(), "phone_lengths": lengths.numpy(), "pitch": pitch.numpy(),
+                           "pitchf": nsff0.numpy(), "sid": sid.numpy(), "rnd": rnd.numpy(),
+                           "skip_head": np.array([150]), "return_length": np.array([30])})[0].ravel()
+    if part.size != 30 * 400:
+        raise RuntimeError(f"skip_head/return_length incorreto: {part.size}")
+    corr = float(np.corrcoef(ref, got)[0, 1])
+    print(f"  {os.path.basename(os.path.dirname(path))}: samples={got.size} (esperado {T * 400}) corr(torch,onnx)={corr:.5f}")
+    if got.size != T * 400 or corr < 0.99:
+        raise RuntimeError("validação ONNX falhou")
+    meta = dict(meta, streaming=True, sample_rate=40000, hop=400, feature_dim=768, version="v2", f0=True,
+                onnx_sha256=sha256(path), validation_corr=round(corr, 5))
+    with open(os.path.join(os.path.dirname(path), "voice.json"), "w", encoding="utf-8") as f:
+        json.dump(meta, f, indent=2, ensure_ascii=False)
+
+
+def export_contentvec():
+    from transformers import HubertModel
+
+    class CV(torch.nn.Module):
+        def __init__(self):
+            super().__init__()
+            self.m = HubertModel.from_pretrained(os.path.join(SRC, "hubert_base"), attn_implementation="eager").float().eval()
+
+        def forward(self, audio):
+            return self.m(input_values=audio).last_hidden_state
+
+    model = CV().eval()
+    x = torch.randn(1, 16000) * 0.1
+    path = os.path.join(OUT, "contentvec.onnx")
+    torch.onnx.export(model, (x,), path, dynamo=False, opset_version=17, input_names=["audio"], output_names=["feats"],
+                      dynamic_axes={"audio": {1: "T"}, "feats": {1: "F"}})
+    with torch.no_grad():
+        ref = model(x).numpy()
+    sess = ort.InferenceSession(path, providers=["CPUExecutionProvider"])
+    x2 = torch.randn(1, 24000) * 0.1  # outro comprimento: confirma eixo dinâmico
+    got = sess.run(None, {"audio": x.numpy()})[0]
+    got2 = sess.run(None, {"audio": x2.numpy()})[0]
+    err = float(np.abs(ref - got).max())
+    print(f"  contentvec: shape={got.shape} shape(1.5s)={got2.shape} max|torch-onnx|={err:.2e}")
+    if got.shape != (1, 49, 768) or got2.shape[1] != 74 or err > 1e-3:
+        raise RuntimeError("validação ContentVec falhou")
+
+
+def main():
+    ap = argparse.ArgumentParser()
+    ap.add_argument("--skip-contentvec", action="store_true")
+    ap.add_argument("--speakers", default="0,4,9,13,20,31")
+    ap.add_argument("--convert", help="modelo RVC v2 (.pth) do usuário a converter")
+    ap.add_argument("--name", help="nome da voz convertida")
+    a = ap.parse_args()
+    torch.manual_seed(0)
+
+    if a.convert:
+        ck = torch.load(a.convert, map_location="cpu", weights_only=True)  # carregador seguro: sem execução de código
+        cfg_list = ck["config"]
+        keys = list(V2_40K.keys())
+        cfg = dict(zip(keys, cfg_list[:17] + [cfg_list[-1]]))
+        if ck.get("version", "v1") != "v2" or not ck.get("f0", 1):
+            raise SystemExit("apenas modelos RVC v2 com F0 são suportados nesta versão")
+        net = load_synth(ck["weight"], cfg)
+        name = a.name or os.path.splitext(os.path.basename(a.convert))[0]
+        export_synth(net, os.path.join(OUT, "voices", name, "model.onnx"), 0,
+                     dict(name=name, speaker_id=0, source=os.path.basename(a.convert), license="ver origem do modelo"))
+        if cfg["sr"] != 40000:
+            print("aviso: taxa != 40k; voice.json deve ser ajustado manualmente")
+        return
+
+    if not a.skip_contentvec:
+        export_contentvec()
+    shutil.copyfile(os.path.join(SRC, "rmvpe.onnx"), os.path.join(OUT, "rmvpe.onnx"))
+    print("  rmvpe.onnx copiado")
+
+    ck = torch.load(os.path.join(SRC, "pretrained_v2", "f0G40k.pth"), map_location="cpu", weights_only=True)
+    net = load_synth(ck["model"], V2_40K)
+    path = os.path.join(OUT, "voices", "voxium-base", "model.onnx")
+    spk = [int(s) for s in a.speakers.split(",")]
+    export_synth(net, path, spk[0], dict(
+        name="Voxium Base", speaker_id=spk[0], speakers=spk,
+        source="RVC-Project pretrained_v2/f0G40k.pth (lj1995/VoiceConversionWebUI)", license="MIT"))
+
+
+if __name__ == "__main__":
+    main()
