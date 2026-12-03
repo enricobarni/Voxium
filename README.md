@@ -48,7 +48,7 @@ Projeto independente, escrito do zero a partir de uma investigação documentada
 
 Perfis de latência: *Baixa* (bloco 200 ms), *Equilibrado* (300 ms), *Qualidade* (500 ms). A latência exibida
 soma bloco + janelas de contexto/crossfade + inferência + fila de saída medida + dispositivos (~690 ms no perfil
-Equilibrado; medido pelo cabo virtual: ~800 ms, ver `BENCHMARKS.md`) nesta
+Equilibrado; medido pelo cabo virtual: ~720 ms, ver `BENCHMARKS.md`) nesta
 máquina de referência). *YIN* reduz o custo de F0 (~25 ms → ~3 ms por bloco) com menos precisão que RMVPE.
 
 ### Vozes
@@ -82,7 +82,7 @@ Estrutura: `src/Voxium.Core` (DSP, WAV, vozes, configurações) · `src/Voxium.I
 
 - Sem driver de microfone virtual próprio: depende de um cabo virtual de terceiros (o original instala um driver de
   kernel; assinar um driver exige certificado EV, fora do escopo).
-- Latência real ~0,8 s no perfil Equilibrado (~0,65 s em Baixa latência + YIN), medida pelo cabo virtual; inerente ao
+- Latência real ~0,72 s no perfil Equilibrado (~0,55–0,6 s esperado em Baixa latência + YIN), medida pelo cabo virtual; inerente ao
   RVC por blocos. O original não pôde ser medido para comparação (não instalado).
 - Testado com VB-CABLE e OBS Studio (gravação real contém a voz convertida); Discord verificado só no nível do
   dispositivo (mesmo endpoint), não pela interface do Discord — ver `TEST_REPORT.md`.
