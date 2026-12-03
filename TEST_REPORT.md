@@ -143,7 +143,51 @@ duração da saída igual à da entrada e F0 de saída = entrada + transposiçã
 Custo: síntese 48 kHz ~20% mais lenta (total por bloco +12–16%) medido alternando as vozes na mesma condição.
 Qualidade perceptual não foi avaliada por ouvintes.
 
-## 7. Limitações dos testes
+## 7. Naturalidade e cortes (2026-12-03)
+
+**Método.** Entrada de fala humana masculina (LibriSpeech dev-clean, locutor 1272, CC-BY 4.0; conjuntos de 6 e 20
+frases com transcrição). Voz `feminina-narradora`, +10 semitons. Métricas: UTMOS22 strong (preditor de MOS de
+naturalidade, `prj-beatrice/utmos22-torch-native`, MIT; código remoto lido antes de executar), WER pelo Whisper
+base.en contra a transcrição, P(feminino) por dois classificadores. **Referência ("outro software")**: o pipeline
+oficial de inferência do RVC (WebUI/Applio) reimplementado em Python sobre os mesmos ONNX de ContentVec/RMVPE —
+frase inteira de uma vez, opcionalmente com índice FAISS (`index_rate` 0,75, `protect` 0,33).
+
+| Sistema (20 frases) | UTMOS ↑ | WER ↓ |
+|---|---|---|
+| Fala humana original | — (3,83 no conjunto de 6) | 5,3% (6 frases) |
+| Referência RVC, frase inteira | 4,18 | 7,6% |
+| Referência + índice | 4,22 | 7,0% |
+| Voxium antes (Equilibrado) | 3,61 | 12,8% |
+| + lookahead 80 ms | 3,67 | 10,5% |
+| **+ lookahead 120 ms + fonte/ruído coerentes (Equilibrado atual)** | **3,76** | 10,8% |
+| **Qualidade atual (bloco 500 + lookahead 120)** | **3,93** | 11,4% |
+| Equilibrado com contexto 250 ms (descartado) | 3,70 | 13,4% |
+
+**Diagnóstico** (emulação em Python, 6 frases): features ContentVec/F0 calculadas na janela de streaming têm
+cosseno 0,12 / 0,47 / 0,66 com as da frase inteira a 0 / 20 / 40 ms da borda direita (0,8 a partir de ~140 ms;
+F0 erra 28 cents na borda). Features por janela sem lookahead: UTMOS 3,06; com 120 ms: 4,12. Síntese por blocos
+com features ideais: 3,73; com fase da fonte harmônica contínua: 3,98 (o NSF recomeçava a fase e sorteava a fase
+dos harmônicos a cada chamada). No motor C# o SOLA já compensa parte da defasagem, então a fase coerente rende pouco
+isoladamente (+0,04 UTMOS, −0,6 ponto de WER no conjunto de 20); o lookahead é o ganho principal. Custo de CPU do
+lookahead 120 ms: +3% por bloco (232 → 239 ms). Contexto passado de 2,5 s não mudou o UTMOS.
+
+**Supressor de ruído** (RNNoise como proxy aberto da supressão do Discord; % de quadros de fala atenuados > 10 dB):
+fala humana 10,8%, referência offline 11,7%, Voxium 13–15%. O excesso está nas consoantes surdas (327 quadros contra
+201 na referência), não nas fronteiras de bloco (distribuição uniforme ao longo do bloco). Krisp não foi testado.
+
+**Cortes** (60 s de fala pelo VB-CABLE, `voxium-cli live`): antes 2–4 underruns em regime sem blocos atrasados
+(fila de saída ~0 ms: pré-buffer por contagem satisfeito por um bloco inteiro); depois 0 em 4 execuções. Teste
+`VirtualCableEndToEndTests` (3 execuções; agora fixado na voz base para não depender das vozes instaladas):
+atraso 880–890 ms, estimativa do app 822–836 ms, 0 cortes em regime (com a voz 48 kHz: 900–930 ms). **Expectativa
+alterada:** o limite de atraso do teste subiu de 1000 para 1100 ms por causa da troca deliberada de latência; o
+controle fino continua sendo estimado × medido ≤ 150 ms. O `DeviceTests` também passou a fixar a voz base (com a voz
+48 kHz como primeira da lista e duas suítes em paralelo, o p95 passou do limite de 300 ms numa verificação).
+
+Testes novos: pré-buffer por tempo e nova espera após underrun, ruído do prior determinístico por frame absoluto,
+modelos atuais com entrada `phase0`, alinhamento do `ConvertAll` com lookahead 120 ms. Exportação valida a
+continuidade da fase (trecho gerado isolado × geração inteira: correlação 1,000).
+
+## 8. Limitações dos testes
 
 - Não há testes automatizados de UI (somente captura + navegação scriptada); a lógica de view-model é coberta
   indiretamente.

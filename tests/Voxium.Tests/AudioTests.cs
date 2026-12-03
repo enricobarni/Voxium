@@ -159,7 +159,8 @@ public class DeviceTests
             Streaming = StreamingConfig.ForProfile(LatencyProfile.Balanced),
         });
         var lib = new Voxium.Core.Voices.VoiceLibrary(Path.Combine(TestPaths.Models, "voices"));
-        await eng.SelectVoiceAsync(lib.Entries().First());
+        // voz de referência explícita: First() passaria a depender das vozes instaladas (ex.: uma 48 kHz, mais cara)
+        await eng.SelectVoiceAsync(lib.Entries().First(v => v.Model.Id == "voxium-base"));
         eng.Pipeline!.Effects = new EffectSettings { NoiseGate = false }; // força inferência mesmo com sala silenciosa
         await Task.Delay(4000, TestContext.Current.CancellationToken);
         var m = eng.Pipeline!.Metrics;
@@ -188,6 +189,33 @@ public class RingWaveProviderTests
         // as amostras entregues são as mais novas após o descarte (ordem preservada)
         var first = BitConverter.ToSingle(buf, 0);
         Assert.Equal(60000 - 43200 - 960, first);
+    }
+
+    [Fact]
+    public void Prebuffer_waits_by_time_so_queue_keeps_slack_and_rewaits_after_underrun()
+    {
+        // um bloco inteiro (300 ms) chega de uma vez: o pré-buffer por contagem tocaria na hora (folga ~0);
+        // por tempo, a saída espera 80 ms com dados na fila antes de começar
+        var ring = new RingBuffer(48000);
+        var prov = new RingWaveProvider(ring, 48000, 1) { PrebufferFrames = 3840 };
+        var buf = new byte[480 * 4]; // 10 ms
+        ring.Write(Enumerable.Repeat(1f, 14400).ToArray());
+        for (int i = 0; i < 7; i++)
+        {
+            prov.Read(buf);
+            Assert.Equal(0f, BitConverter.ToSingle(buf, 0));
+            Assert.Equal(14400, ring.Count);
+        }
+        prov.Read(buf); // 8º: completou 80 ms de espera
+        Assert.Equal(1f, BitConverter.ToSingle(buf, 0));
+        Assert.Equal(14400 - 480, ring.Count);
+        while (ring.Count > 0) prov.Read(buf);
+        prov.Read(buf);
+        Assert.Equal(1, prov.Underruns);
+        ring.Write(Enumerable.Repeat(1f, 14400).ToArray());
+        for (int i = 0; i < 7; i++) { prov.Read(buf); Assert.Equal(14400, ring.Count); } // espera de novo
+        prov.Read(buf);
+        Assert.Equal(14400 - 480, ring.Count);
     }
 
     [Fact]
@@ -249,7 +277,7 @@ public class VirtualCableEndToEndTests
         // t0 real da entrada: o primeiro quadro entregue pelo alimentador (não o início de Start, que abre dispositivos)
         while (eng.FeedStartTimestamp == 0) await Task.Delay(1, ct);
         double tFeed = (eng.FeedStartTimestamp - clock0) / (double)System.Diagnostics.Stopwatch.Frequency;
-        await eng.SelectVoiceAsync(lib.Entries().First());
+        await eng.SelectVoiceAsync(lib.Entries().First(v => v.Model.Id == "voxium-base")); // não depende das vozes instaladas
         var src48 = SoundLoader.Load48kMono(wav);
         double periodSec = (src48.Length + 48000) / 48000.0;
         // cortes em regime: só durante a 2ª repetição (a 1ª inclui carga da voz e saída do bypass)
@@ -303,7 +331,9 @@ public class VirtualCableEndToEndTests
 
         Assert.True(levelDb > -40, $"sinal fraco no microfone virtual: {levelDb:F1} dBFS");
         Assert.True(best > 0.5, $"voz recebida não acompanha a entrada (correlação {best:F2})");
-        Assert.InRange(latencyMs, 100, 1000);
+        // 1100: o perfil Equilibrado troca ~190 ms de latência por lookahead (voz mais natural) e folga contra
+        // jitter (sem cortes); medido 900-930 ms. O controle fino é estimado x medido (abaixo).
+        Assert.InRange(latencyMs, 100, 1100);
         Assert.True(Math.Abs(cents) < 100, $"tom recebido difere {cents:F0} cents");
         // porta de ruído ligada (padrão): blocos silenciosos não podem antecipar a saída e esvaziar a fila
         // (antes da correção: ~0,5 corte/s durante a fala; em regime agora deve ser 0, tolerado 1)

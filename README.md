@@ -36,8 +36,11 @@ Projeto independente, escrito do zero a partir de uma investigação documentada
 2. **Configurações → Áudio**: microfone = seu microfone; saída = `CABLE Input`.
    Sem cabo virtual e sem saída escolhida, a saída fica muda para evitar microfonia.
 3. No Discord/OBS/jogo, escolha `CABLE Output` como microfone. No Discord: Configurações → Voz e vídeo →
-   Dispositivo de entrada = `CABLE Output (VB-Audio Virtual Cable)`; desative "Supressão de ruído" do Discord
-   (ela pode atenuar a voz sintetizada) e use "Vamos verificar" para ouvir o resultado.
+   Dispositivo de entrada = `CABLE Output (VB-Audio Virtual Cable)` e use "Vamos verificar" para ouvir o resultado.
+   Recomendado no Discord: "Supressão de ruído" em **Padrão** ou **Nenhuma** (o Krisp às vezes trata consoantes
+   da voz sintetizada como ruído), "Sensibilidade de entrada" automática e **fones de ouvido**. O cancelamento de
+   eco do Discord não consegue remover um eco que passou pelo Voxium (a voz convertida e atrasada não se parece
+   com o som do alto-falante): com caixas de som, a voz das outras pessoas volta convertida.
 4. **Vozes**: clique numa voz. O botão redondo na barra inferior liga/desliga a conversão (atalho `Ctrl+Alt+V`).
    O som de confirmação toca só no monitor (fone), nunca no microfone virtual.
 5. **Efeitos**: tom (±12 semitons), ganhos, graves/agudos, reverberação, porta de ruído, ouvir a si mesmo.
@@ -46,10 +49,12 @@ Projeto independente, escrito do zero a partir de uma investigação documentada
 8. **Apertar para falar**: defina uma tecla em Configurações → Atalhos; vazio = sempre transmitindo. A abertura e o
    fechamento acompanham o bloco de áudio (até ~1 bloco de atraso): aperte um instante antes de falar.
 
-Perfis de latência: *Baixa* (bloco 200 ms), *Equilibrado* (300 ms), *Qualidade* (500 ms). A latência exibida
-soma bloco + janelas de contexto/crossfade + inferência + fila de saída medida + dispositivos (~690 ms no perfil
-Equilibrado; medido pelo cabo virtual: ~720 ms, ver `BENCHMARKS.md`) nesta
-máquina de referência). *YIN* reduz o custo de F0 (~25 ms → ~3 ms por bloco) com menos precisão que RMVPE.
+Perfis de latência: *Baixa* (bloco 200 ms), *Equilibrado* (300 ms), *Qualidade* (500 ms). Cada perfil vê um
+pouco de áudio "futuro" (lookahead 40/120/120 ms) para a voz soar mais natural, e a saída guarda 80 ms de folga
+contra variações do tempo de inferência (sem isso a voz cortava). Medido pelo cabo virtual nesta máquina:
+**~0,9 s** no Equilibrado; o *Qualidade* é o mais natural (ver `TEST_REPORT.md` §7) e o mais lento. A latência
+exibida soma bloco + janelas + lookahead + inferência + fila de saída + dispositivos. *YIN* reduz o custo de F0
+(~25 ms → ~3 ms por bloco) com menos precisão que RMVPE.
 
 ### Vozes
 
@@ -93,7 +98,7 @@ Estrutura: `src/Voxium.Core` (DSP, WAV, vozes, configurações) · `src/Voxium.I
 
 - Sem driver de microfone virtual próprio: depende de um cabo virtual de terceiros (o original instala um driver de
   kernel; assinar um driver exige certificado EV, fora do escopo).
-- Latência real ~0,72 s no perfil Equilibrado (~0,55–0,6 s esperado em Baixa latência + YIN), medida pelo cabo virtual; inerente ao
+- Latência real ~0,9 s no perfil Equilibrado (troca de ~0,2 s por voz mais natural e sem cortes), medida pelo cabo virtual; inerente ao
   RVC por blocos. O original não pôde ser medido para comparação (não instalado).
 - Testado com VB-CABLE e OBS Studio (gravação real contém a voz convertida); Discord verificado só no nível do
   dispositivo (mesmo endpoint), não pela interface do Discord — ver `TEST_REPORT.md`.

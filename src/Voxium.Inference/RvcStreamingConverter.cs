@@ -37,7 +37,7 @@ public sealed class RvcStreamingConverter : IVoiceConverter
     private readonly RvcSynthesizer _synth;
     private readonly Yin _yin = new();
     private readonly float[] _window;
-    private readonly int _ctx, _xf, _search, _block; // amostras a 16 kHz
+    private readonly int _ctx, _xf, _search, _block, _look; // amostras a 16 kHz
     private readonly int _outRate;
     private readonly Sola _sola;
     private readonly bool _ownsSynth;
@@ -49,6 +49,13 @@ public sealed class RvcStreamingConverter : IVoiceConverter
     public ConversionTimings LastTimings { get; private set; } = new(0, 0, 0, 0);
     public string BackendName => _shared.Factory.Name;
     public VoiceInfo? Voice { get; }
+    /// <summary>Ruído do prior em função do instante absoluto (coerente entre janelas sobrepostas). Desligar só para comparação.</summary>
+    public bool CoherentNoise { get; set; } = true;
+    private long _windowEndFrame; // frames de 10 ms já empurrados no fluxo (fim da janela)
+    // fase absoluta da fonte harmônica (ciclos) no início do trecho gerado na chamada anterior + F0 usado nele
+    private long _prevSegStart = -1;
+    private double _prevPhase;
+    private float[] _prevPitchf = [];
 
     public RvcStreamingConverter(SharedModels shared, RvcSynthesizer synth, StreamingConfig cfg, VoiceInfo? voice = null, bool ownsSynth = true)
     {
@@ -56,7 +63,8 @@ public sealed class RvcStreamingConverter : IVoiceConverter
         static int Frames(int ms) => Math.Max(1, (int)Math.Round(ms / 10.0)) * FrameSamples;
         _ctx = Frames(cfg.ContextMs); _xf = Frames(cfg.CrossfadeMs); _search = cfg.SearchMs <= 0 ? 0 : Frames(cfg.SearchMs);
         _block = Frames(cfg.BlockMs);
-        _window = new float[_ctx + _xf + _search + _block];
+        _look = cfg.LookaheadMs <= 0 ? 0 : Frames(cfg.LookaheadMs);
+        _window = new float[_ctx + _xf + _search + _block + _look];
         _outRate = cfg.OutputSampleRate;
         int Out(int n16) => (int)((long)n16 * _outRate / Sr);
         OutputBlockSamples = Out(_block);
@@ -69,13 +77,25 @@ public sealed class RvcStreamingConverter : IVoiceConverter
         return new RvcStreamingConverter(shared, synth, cfg, voice);
     }
 
-    public void Reset() { Array.Clear(_window); _sola.Reset(); }
+    /// <summary>Roda inferências descartadas para o ONNX Runtime alocar e otimizar tudo antes do primeiro bloco real
+    /// (a 1ª chamada é bem mais lenta e, no tempo real, viraria corte e atraso extra fixo na fila de saída).</summary>
+    public void WarmUp(int runs = 2)
+    {
+        var blk = new float[_block]; var outBuf = new float[OutputBlockSamples];
+        var rnd = new Random(1);
+        for (int i = 0; i < blk.Length; i++) blk[i] = (float)(0.05 * (rnd.NextDouble() - 0.5)); // ruído leve: caminho vozeado/não vozeado real
+        for (int r = 0; r < runs; r++) Process(blk, outBuf);
+        Reset();
+    }
+
+    public void Reset() { Array.Clear(_window); _sola.Reset(); _windowEndFrame = 0; _prevSegStart = -1; }
 
     private void Shift(ReadOnlySpan<float> block)
     {
         if (block.Length != _block) throw new ArgumentException($"bloco deve ter {_block} amostras a 16 kHz");
         Array.Copy(_window, _block, _window, 0, _window.Length - _block);
         block.CopyTo(_window.AsSpan(_window.Length - _block));
+        _windowEndFrame += _block / FrameSamples;
     }
 
     public void PushSilence(ReadOnlySpan<float> block16k, Span<float> output)
@@ -83,6 +103,7 @@ public sealed class RvcStreamingConverter : IVoiceConverter
         Shift(block16k);
         output.Slice(0, OutputBlockSamples).Clear();
         _sola.Reset(); // próximo bloco com voz entra com fade-in
+        _prevSegStart = -1; // sem trecho anterior: a fase recomeça (a volta da fala tem fade-in)
     }
 
     public void Process(ReadOnlySpan<float> block16k, Span<float> output)
@@ -119,8 +140,12 @@ public sealed class RvcStreamingConverter : IVoiceConverter
 
         // 3) síntese apenas da parte nova (+ margens de crossfade/busca)
         int skip = _ctx / FrameSamples;
-        int ret = frames - skip;
-        var wav = _synth.Synthesize(feats, frames, pitch, pitchf, p.SpeakerId, skip, ret);
+        int ret = frames - skip - _look / FrameSamples; // o lookahead não é emitido agora
+        long segStart = _windowEndFrame - frames + skip;
+        double phase = SegmentPhase(segStart);
+        var wav = _synth.Synthesize(feats, frames, pitch, pitchf, p.SpeakerId, skip, ret,
+                                    CoherentNoise ? _windowEndFrame - frames : null, (float)phase);
+        _prevSegStart = segStart; _prevPhase = phase; _prevPitchf = pitchf[skip..(skip + ret)];
         double tSynth = sw.Elapsed.TotalMilliseconds - tContent - tF0;
 
         // 4) reamostragem para a taxa de saída e SOLA
@@ -131,13 +156,25 @@ public sealed class RvcStreamingConverter : IVoiceConverter
         LastTimings = new ConversionTimings(tContent, tF0, tSynth, sw.Elapsed.TotalMilliseconds);
     }
 
+    /// <summary>Fase da fundamental (ciclos) no frame absoluto <paramref name="segStart"/>, continuando a do trecho
+    /// anterior com o F0 que ele usou: cada frame de 10 ms avança f0/100 ciclos (hop/sr = 1/100 em qualquer taxa).</summary>
+    private double SegmentPhase(long segStart)
+    {
+        if (!CoherentNoise || _prevSegStart < 0) return 0;
+        long n = segStart - _prevSegStart;
+        if (n < 0 || n > _prevPitchf.Length) return 0;
+        double ph = _prevPhase;
+        for (int t = 0; t < n; t++) ph += _prevPitchf[t] / 100.0;
+        return ph - Math.Floor(ph);
+    }
+
     /// <summary>Converte um arquivo inteiro pelo mesmo caminho de streaming (útil para testes e CLI).
     /// Retorna saída alinhada à entrada (compensa a latência algorítmica).</summary>
     public float[] ConvertAll(ReadOnlySpan<float> audio16k)
     {
         Reset();
-        int lagOut = (int)((long)(_xf + _search) * _outRate / Sr);
-        int totalBlocks = (audio16k.Length + _xf + _search) / _block + 2;
+        int lagOut = (int)((long)(_xf + _search + _look) * _outRate / Sr);
+        int totalBlocks = (audio16k.Length + _xf + _search + _look) / _block + 2;
         var outAll = new float[totalBlocks * OutputBlockSamples];
         var block = new float[_block];
         for (int b = 0; b < totalBlocks; b++)

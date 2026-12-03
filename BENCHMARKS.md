@@ -40,11 +40,18 @@ da correlação cruzada entre os envelopes de energia da entrada e do sinal rece
 | v0.1.0 (fila até 1,5 bloco; silêncio entregue na hora) | **900 ms** | 470 ms (subestimava: ignorava a fila) | 12 | +2 cents |
 | + fila até 1 bloco + 80 ms | 750–760 ms | 641–644 ms | 11–15 | +6 a +9 cents |
 | + atraso constante nos blocos silenciosos | 790–800 ms¹ | 665–690 ms | 1–2 | 0 a +3 cents |
-| + t0 da medição corrigido (atual; 3 execuções) | **710–730 ms** | 644–689 ms | 2 no aquecimento, **0–1 em regime** | +3 a +4 cents |
+| + t0 da medição corrigido (3 execuções) | 710–730 ms | 644–689 ms | 2 no aquecimento, 0–1 em regime | +3 a +4 cents |
+| + lookahead 120 ms, folga de 80 ms contra jitter, aquecimento do modelo (atual; 3 execuções cada) | **880–890 ms** (voz base 40 kHz); 900–930 ms (voz 48 kHz) | 822–853 ms | 1 no aquecimento, **0 em regime** | — |
 
-Composição atual: bloco 300 + janelas 60 (algorítmica 360) + inferência ~210 + fila de saída 40–70 + buffers
-WASAPI 60 ≈ 650–690 ms estimados; os 40–70 ms restantes são do lado de quem recebe (buffer do cabo e da captura) e
-não são visíveis ao Voxium.
+Composição atual: bloco 300 + janelas 60 + lookahead 120 (algorítmica 480) + inferência ~260 + fila de saída
+40–60 + buffers WASAPI 60 ≈ 840–860 ms estimados; os ~60 ms restantes são do lado de quem recebe (buffer do cabo e
+da captura) e não são visíveis ao Voxium. A troca (+~190 ms) compra voz mais natural (lookahead) e o fim dos
+cortes por jitter (folga); ver `TEST_REPORT.md` §7.
+
+**Cortes com a voz feminina 48 kHz** (60 s de fala humana pelo cabo, `voxium-cli live`): antes, 2–4 cortes em
+regime por minuto sem nenhum bloco atrasado — a fila de saída ficava em ~0 ms porque o pré-buffer era por contagem e
+um bloco inteiro de 300 ms já o satisfazia; qualquer inferência 20–40 ms mais lenta que a anterior virava buraco.
+Depois (entrega em fase constante + pré-buffer por tempo + aquecimento): 0 cortes em regime em 4 execuções.
 
 ¹ As linhas anteriores mediam o atraso a partir da chamada `Start` (que inclui abrir os dispositivos, ~80 ms);
 a revisão independente apontou o viés e o teste passou a usar o instante do primeiro quadro entregue. As diferenças

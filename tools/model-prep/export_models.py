@@ -23,6 +23,7 @@ import numpy as np
 import onnx
 import onnxruntime as ort
 import torch
+import torch.nn.functional as F
 
 HERE = os.path.dirname(os.path.abspath(__file__))
 ROOT = os.path.abspath(os.path.join(HERE, "..", ".."))
@@ -56,8 +57,29 @@ class RvcInfer(torch.nn.Module):
     def __init__(self, net_g):
         super().__init__()
         self.net = net_g
+        # Fonte harmônica coerente entre chamadas (streaming): no RVC original cada chamada recomeça a fase em 0 e
+        # sorteia a fase inicial dos harmônicos, então blocos vizinhos têm harmônicos defasados e o crossfade os cancela
+        # parcialmente (som "metálico"). Aqui a fase inicial é uma entrada (ciclos da fundamental no 1º frame gerado)
+        # e as fases dos harmônicos são fixas. Medido: UTMOS da síntese em blocos 3,73 -> 3,98 (TEST_REPORT).
+        sg = net_g.dec.m_source.l_sin_gen
+        rini = torch.rand(1, 1, sg.dim, generator=torch.Generator().manual_seed(0))
+        rini[..., 0] = 0
+        sg.register_buffer("rini_fixed", rini)
+        sg._phase0 = torch.zeros(1, 1, 1)
 
-    def forward(self, phone, phone_lengths, pitch, nsff0, sid, rnd, skip_head, return_length):
+        def f02sine(f0, upp, self=sg):
+            rad = f0 / self.sampling_rate * torch.arange(1, upp + 1, device=f0.device)
+            rad2 = torch.fmod(rad[..., -1:].float() + 0.5, 1.0) - 0.5
+            rad_acc = rad2.cumsum(dim=1).fmod(1.0).to(f0)
+            rad += F.pad(rad_acc, (0, 0, 1, -1))
+            rad = rad.reshape(f0.shape[0], -1, 1) + self._phase0
+            rad = rad * torch.arange(1, self.dim + 1, device=f0.device).reshape(1, 1, -1)
+            return torch.sin(2 * np.pi * (rad + self.rini_fixed))
+
+        sg._f02sine = f02sine
+
+    def forward(self, phone, phone_lengths, pitch, nsff0, sid, rnd, skip_head, return_length, phase0):
+        self.net.dec.m_source.l_sin_gen._phase0 = phase0.reshape(1, 1, 1)
         # Streaming: encoder+flow veem todo o contexto; o decoder (parte cara) só gera
         # os frames [skip_head, skip_head+return_length). Mesma técnica do modo realtime do RVC.
         g = self.net.emb_g(sid).unsqueeze(-1)
@@ -97,10 +119,12 @@ def export_synth(net, path, sid_default, meta, sr=40000, hop=400):
     rnd = torch.randn(1, 192, T)
     skip = torch.tensor([0], dtype=torch.int64)
     ret = torch.tensor([T], dtype=torch.int64)
+    ph0 = torch.zeros(1)
     os.makedirs(os.path.dirname(path), exist_ok=True)
     torch.onnx.export(
-        model, (phone, lengths, pitch, nsff0, sid, rnd, skip, ret), path, dynamo=False, opset_version=17,
-        input_names=["phone", "phone_lengths", "pitch", "pitchf", "sid", "rnd", "skip_head", "return_length"], output_names=["audio"],
+        model, (phone, lengths, pitch, nsff0, sid, rnd, skip, ret, ph0), path, dynamo=False, opset_version=17,
+        input_names=["phone", "phone_lengths", "pitch", "pitchf", "sid", "rnd", "skip_head", "return_length", "phase0"],
+        output_names=["audio"],
         dynamic_axes={"phone": {1: "T"}, "pitch": {1: "T"}, "pitchf": {1: "T"}, "rnd": {2: "T"}, "audio": {2: "S"}},
     )
     # formato declarado no próprio grafo: a importação pelo app lê daqui (o voice.json não acompanha o .onnx)
@@ -109,16 +133,22 @@ def export_synth(net, path, sid_default, meta, sr=40000, hop=400):
         proto.metadata_props.add(key=k, value=str(v))
     onnx.save(proto, path)
     with torch.no_grad():
-        ref = model(phone, lengths, pitch, nsff0, sid, rnd, skip, ret).numpy().ravel()
+        ref = model(phone, lengths, pitch, nsff0, sid, rnd, skip, ret, ph0).numpy().ravel()
     sess = ort.InferenceSession(path, providers=["CPUExecutionProvider"])
-    got = sess.run(None, {"phone": phone.numpy(), "phone_lengths": lengths.numpy(), "pitch": pitch.numpy(),
-                          "pitchf": nsff0.numpy(), "sid": sid.numpy(), "rnd": rnd.numpy(),
-                          "skip_head": skip.numpy(), "return_length": ret.numpy()})[0].ravel()
-    part = sess.run(None, {"phone": phone.numpy(), "phone_lengths": lengths.numpy(), "pitch": pitch.numpy(),
-                           "pitchf": nsff0.numpy(), "sid": sid.numpy(), "rnd": rnd.numpy(),
-                           "skip_head": np.array([150]), "return_length": np.array([30])})[0].ravel()
+    base = {"phone": phone.numpy(), "phone_lengths": lengths.numpy(), "pitch": pitch.numpy(),
+            "pitchf": nsff0.numpy(), "sid": sid.numpy(), "rnd": rnd.numpy()}
+    got = sess.run(None, dict(base, skip_head=skip.numpy(), return_length=ret.numpy(), phase0=ph0.numpy()))[0].ravel()
+    # trecho [150,180) gerado sozinho com a fase absoluta do frame 150 deve coincidir com o mesmo trecho da geração
+    # inteira (fonte harmônica contínua); o miolo evita as bordas do decoder
+    ph150 = np.array([(150 * 180.0 / 100) % 1.0], dtype=np.float32)
+    part = sess.run(None, dict(base, skip_head=np.array([150]), return_length=np.array([30]), phase0=ph150))[0].ravel()
     if part.size != 30 * hop:
         raise RuntimeError(f"skip_head/return_length incorreto: {part.size}")
+    mid = slice(10 * hop, 20 * hop)
+    pc = float(np.corrcoef(part[mid], got[150 * hop:180 * hop][mid])[0, 1])
+    print(f"  continuidade de fase (trecho isolado x geração inteira): corr={pc:.3f}")
+    if pc < 0.9:
+        raise RuntimeError("fase da fonte harmônica não é contínua entre chamadas")
     corr = float(np.corrcoef(ref, got)[0, 1])
     print(f"  {os.path.basename(os.path.dirname(path))}: samples={got.size} (esperado {T * hop}) corr(torch,onnx)={corr:.5f}")
     if got.size != T * hop or corr < 0.99:
