@@ -1,0 +1,114 @@
+# Relatório de testes — Voxium 0.1.0
+
+Data: 2026-12-03 · Máquina: i5-13420H, 32 GB, Intel UHD, Windows 11 26200, sem cabo virtual instalado.
+Estados: **PASS** (executado, exit observado, resultado coerente) · **FAIL** · **BLOCKED** (impedido por ambiente ou
+autorização) · **NOT_RUN** · **INCONCLUSIVE**. Nenhum mock substitui componente real: os testes usam os modelos
+ONNX reais e, nos testes de dispositivo, o microfone e a saída reais da máquina.
+
+## 1. Suíte automatizada
+
+Comando (raiz do repositório): `dotnet test --project tests/Voxium.Tests -c Release` (executado por `build\build.ps1`).
+Resultado: **59 aprovados, 0 falhas, 0 ignorados, exit 0**.
+
+| Grupo | Testes | O que prova |
+|---|---|---|
+| FFT, Mel, Pitch (`CoreDspTests`) | 7 | FFT = DFT ingênua; mel do RMVPE = referência Python (erro médio < 1e-3); fórmula `coarse` do RVC; decode RMVPE |
+| Resampler | 3 | ≈ librosa; atenuação acima de Nyquist; streaming em pedaços aleatórios = offline |
+| Filtros/efeitos | 5 | ganhos dos shelves; passa-altas; porta de ruído; reverb; soft-clip limitado |
+| SOLA, RingBuffer, WAV | 5 | alinhamento de fase sem descontinuidade; SPSC concorrente preserva ordem; overflow contado; WAV PCM16 ida e volta |
+| Configurações e vozes (`CoreModelTests`) | 5 | salvar/carregar; arquivo corrompido não derruba; **nulos e faixas normalizados**; perfis; varredura e importação de vozes |
+| Inferência (`InferenceTests`) | 7 + teorias | ContentVec ONNX vs PyTorch (cos > 0,999); F0 RMVPE (< 1 cent); `skip_head`/`return_length`; rejeição de ONNX incompatível; silêncio pula inferência; conversão preserva F0 transposto 0/+5/−4 st (< 50 cents) e conteúdo |
+| Tempo real (`RealtimePerformanceTests`) | 1 | processamento de blocos mais rápido que o tempo real na CPU |
+| Pipeline (`PipelineTests`) | 4 | bypass com ganho unitário e ordem preservada; conversão em tempo simulado sem cliques na troca; soundboard (cue só no monitor); efeitos |
+| Dispositivos reais (`DeviceTests`) | 3 | enumeração com formatos; **motor ao vivo com microfone e saída reais**; **trocar threads recria as sessões ONNX** |
+| Saída (`RingWaveProviderTests`) | 2 | descarte de excesso no consumidor, na taxa do dispositivo (96 kHz), preservando ordem; nada descartado dentro do limite |
+| Atalhos (`HotkeyTests`) | 8 | gestos válidos; inválidos (`Ctrl+Foo`, só modificadores, vazio) retornam falso **sem exceção** |
+
+Os testes em negrito são regressões dos achados da revisão independente (seção 4).
+
+## 2. Funcionais e de distribuição
+
+| Check | Comando / procedimento | Exit | Estado | Evidência |
+|---|---|---|---|---|
+| Build reproduzível | `powershell -ExecutionPolicy Bypass -File build\build.ps1` | 0 | PASS | testes 59/59 → publish → smoke → `dist\Voxium-0.1.0-win-x64.zip` (735 MB) + `SHA256SUMS.txt` |
+| Smoke do exe publicado | `dist\Voxium\Voxium.exe --selftest` (dentro do build) | 0 | PASS | modelos, vozes, DirectML, inferência (bloco 300 ms), dispositivos: `SELFTEST OK` |
+| ZIP independente do repositório | extrair o ZIP numa pasta nova e rodar `Voxium.exe --selftest` | 0 | PASS | usou `…\zipcheck\Voxium\models` |
+| Instalar / desinstalar por usuário | `install.ps1 -Destination <tmp> -NoShortcut` → selftest do instalado → `uninstall.ps1` com voz importada (sem e com `-Force`) | 0 / 0 / erro / 0 | PASS | sem administrador; sem `-Force` lista a voz e não apaga; com `-Force` remove |
+| Conversão de arquivo | `voxium-cli convert` (fala pt-BR, 0 e −5 st) | 0 | PASS | WAVs gerados e verificados pelos testes de F0/conteúdo |
+| Motor ao vivo (microfone real) | `voxium-cli live --mute --nogate --seconds 180` (exe do ZIP) | 0 | PASS | 610 blocos, 0 atrasados, p95 216 ms, buffer estável (ver `BENCHMARKS.md`) |
+| Estabilidade 10 min | `voxium-cli live --mute --nogate --seconds 600` | 0 | PASS | 2024 blocos, buffer estável; 5,6 % atrasados sob carga concorrente |
+| UI (4 páginas) | abrir `Voxium.exe`, navegar via UI Automation, captura de tela, fechar | 0 | PASS | `docs/voxium-vozes.png`, `docs/voxium-configuracoes.png`; log `content rendered` em ~0,5 s |
+| Funcionamento sem GPU | todos os checks acima na CPU | — | PASS | máquina sem GPU dedicada |
+| Discord / OBS via cabo virtual | — | — | **BLOCKED** | nenhum cabo virtual instalado; instalar driver exige autorização do usuário |
+| Latência acústica real (boca → app de destino) | — | — | **NOT_RUN** | exige cabo virtual + loopback físico; só a estimativa interna foi medida |
+| Comparação com o aplicativo original | — | — | **NOT_RUN** | original não instalado; não executamos componentes protegidos (Themida, driver de kernel) |
+| GPU dedicada (NVIDIA/AMD) | — | — | **NOT_RUN** | indisponível |
+
+## 3. Defeitos encontrados e corrigidos durante a validação
+
+| Defeito | Como apareceu | Causa | Correção | Verificação |
+|---|---|---|---|---|
+| Crash 0xC0000005 no exe publicado | smoke do build | `onnxruntime.dll` empacotada sem extração → carregada a 1.17 do Windows ML (System32) | `IncludeNativeLibrariesForSelfExtract`; build falha se a DLL ficar solta | smoke PASS |
+| Janela branca | captura da UI | renderização WPF por GPU nesta máquina | renderização por software por padrão (`--gpu-ui` opcional) | captura PASS |
+| ComboBox mostrando `AudioDeviceInfo { Id = … }` | captura da UI | template não repassava `ItemTemplateSelector` (`DisplayMemberPath`) | template corrigido | captura PASS |
+| Microfonia sem cabo virtual | revisão da tela | saída padrão = alto-falantes | saída muda até o usuário escolher | revisão |
+| Instalador não abria no PowerShell 5.1 | teste de instalação | `.ps1` UTF-8 sem BOM | scripts com BOM | install PASS |
+| ZIP falhava no build | build completo | `tar` do Git no PATH | `System32\tar.exe` | build PASS |
+| StopSounds deixava sons enfileirados tocarem | teste de pipeline (M4) | fila não era limpa | fila descartada | teste PASS |
+| Crash ao parar o motor durante inferência | teste de dispositivo (M4) | sessões liberadas antes da thread DSP sair | `Join` antes de liberar | teste PASS |
+
+## 4. Revisão independente
+
+Revisor em contexto separado (somente leitura) sobre a branch `feature/v0.1`. Achados confirmados por leitura de
+código antes da correção:
+
+| ID | Achado | Estado |
+|---|---|---|
+| P1-1 | trocar backend/threads não recriava as sessões ONNX | corrigido + teste `Restart_with_new_threads_recreates_inference_sessions` |
+| P1-2 | limite de latência na taxa errada (descarte contínuo em 96 kHz) | corrigido + `RingWaveProviderTests` |
+| P1-3 | atalho inválido lançava exceção (PTT a cada 100 ms) | corrigido + `HotkeyTests` |
+| P2-4 | pedidos de reinício descartados durante carga | corrigido (reexecução pendente) |
+| P2-5 | monitor indisponível impedia o início | corrigido (monitor opcional) |
+| P2-6 | violação SPSC no descarte de latência | corrigido (descarte no consumidor) |
+| P2-7 | exceção no loop DSP derrubaria o processo | corrigido (captura + status) |
+| P2-8 | fechar durante carga podia liberar sessões em uso | corrigido (espera cargas pendentes; lock de ciclo de vida) |
+| P2-9 | desinstalar apagava vozes importadas | mitigado (lista e exige `-Force`) |
+| P2-10 | corrida na troca de F0 | corrigido (só a thread DSP grava `Params`) |
+| P2-11 | erros de E/S e nulos nas configurações | corrigido + teste |
+| P2-12 | docs citam o aplicativo original | decisão: mantidos — documentar a engenharia reversa é entregável pedido; nenhum código, modelo, marca ou asset do original é usado no produto |
+| P3 | cue no microfone virtual; atalhos duplicados; atalho da Área de Trabalho alheio | corrigidos |
+| P3 | PTT com granularidade de bloco; import assume 40 kHz | documentados no README |
+
+Segunda rodada (ciclo 2/2, sobre o commit de correções): P1-1, P1-2/P2-6, P1-3, P2-4, P2-5, P2-7, P2-10 e P2-11
+confirmados como resolvidos; nenhum P0/P1 aberto. Três P2 novos, todos corrigidos:
+
+| ID | Achado | Estado |
+|---|---|---|
+| R2-1 | trocar de voz restaurava o F0 do último início, ignorando a escolha feita na UI | corrigido (`pipeline.F0 ?? opções`) |
+| R2-2 | duas seleções de voz seguidas: Start/Dispose esperava só a última criação de conversor | corrigido (todas as criações pendentes são esperadas) |
+| R2-3 | enum fora da faixa no settings.json derrubava a UI | corrigido + teste (`Load_normalizes_nulls_and_out_of_range_values`) |
+| R2-P2-8 | lock de ciclo de vida pode congelar a UI até ~90 s no pior caso (Join 30 s + espera 60 s) ao fechar durante uma carga | aceito como limitação: sem deadlock; só ocorre com inferência travada |
+
+## 5. Verificação independente
+
+Agente verificador em contexto separado, comandos literais a partir de `C:\Voxium`, HEAD `9009ff9`:
+
+| Critério | Exit | Estado | Linha-chave |
+|---|---|---|---|
+| árvore limpa | — | PASS | 0 arquivos alterados |
+| `dotnet build Voxium.slnx -c Release` | 0 | PASS | 0 avisos, 0 erros |
+| `dotnet test --project tests/Voxium.Tests -c Release` | 0 | PASS | 59 aprovados, 0 falhas |
+| `dist\Voxium\Voxium.exe --selftest` | 0 | PASS | `SELFTEST OK` |
+| `voxium-cli bench --in tests\fixtures\speech16k.wav` | 0 | PASS | RTF p50 0,679 |
+| hash do exe = `SHA256SUMS.txt` | — | PASS | iguais |
+
+Após as correções da segunda rodada: `dotnet test` 59/59 exit 0 e `build\build.ps1 -SkipTests` exit 0
+(`SELFTEST OK`, ZIP regenerado; `Voxium.exe` SHA-256 `e0754bd4…3884004`).
+
+## 6. Limitações dos testes
+
+- Não há testes automatizados de UI (somente captura + navegação scriptada); a lógica de view-model é coberta
+  indiretamente.
+- Qualidade perceptual (MOS) não avaliada; as métricas são objetivas (F0, conteúdo, ausência de cliques).
+- O microfone da máquina de teste captou essencialmente silêncio/ruído (~ −100 dB) durante os testes ao vivo;
+  a conversão de fala foi validada com arquivo (`speech16k.wav`), não com fala ao vivo.
