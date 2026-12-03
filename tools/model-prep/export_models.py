@@ -9,7 +9,7 @@ Saídas em models/:
   rmvpe.onnx        (cópia)
   voices/<nome>/model.onnx + voice.json   sintetizadores RVC
 
-Uso:  python export_models.py [--skip-contentvec] [--speakers 0,5,12]
+Uso:  python export_models.py [--skip-contentvec] [--speakers 0,5,12] [--speaker-names ",Grave,"]
 Também converte um modelo RVC v2 de usuário:  python export_models.py --convert <arquivo.pth> --name <voz>
 """
 import argparse
@@ -190,7 +190,11 @@ def export_contentvec():
 def main():
     ap = argparse.ArgumentParser()
     ap.add_argument("--skip-contentvec", action="store_true")
-    ap.add_argument("--speakers", default="0,4,9,13,20,31")
+    # 0–31: timbres originais (chaves salvas nas configurações). 95…15: femininos escolhidos entre os 109 por UTMOS,
+    # WER e diversidade acústica (TEST_REPORT §8); entram no fim para não mudar as chaves existentes.
+    ap.add_argument("--speakers", default="0,4,9,13,20,31,95,88,86,5,14,15")
+    ap.add_argument("--speaker-names", default=",,,,,,Feminina 95,Feminina 88,Feminina 86,Feminina 5,Feminina 14,Feminina 15",
+                    help="nomes exibidos na ordem de --speakers; vazio = nome numerado")
     ap.add_argument("--convert", help="modelo RVC v2 (.pth) do usuário a converter")
     ap.add_argument("--name", help="nome da voz convertida")
     ap.add_argument("--license", help="licença do modelo convertido (vai para voice.json)")
@@ -228,8 +232,11 @@ def main():
     net = load_synth(ck["model"], V2_40K)
     path = os.path.join(OUT, "voices", "voxium-base", "model.onnx")
     spk = [int(s) for s in a.speakers.split(",")]
+    names = a.speaker_names.split(",")
+    if len(names) != len(spk):
+        raise SystemExit("--speaker-names precisa ter um item por timbre de --speakers")
     export_synth(net, path, spk[0], dict(
-        name="Voxium Base", speaker_id=spk[0], speakers=spk,
+        name="Voxium Base", speaker_id=spk[0], speakers=spk, speaker_names=names,
         source="RVC-Project pretrained_v2/f0G40k.pth (lj1995/VoiceConversionWebUI)", license="MIT"))
 
 

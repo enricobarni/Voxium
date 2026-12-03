@@ -187,7 +187,29 @@ Testes novos: pré-buffer por tempo e nova espera após underrun, ruído do prio
 modelos atuais com entrada `phase0`, alinhamento do `ConvertAll` com lookahead 120 ms. Exportação valida a
 continuidade da fase (trecho gerado isolado × geração inteira: correlação 1,000).
 
-## 8. Limitações dos testes
+## 8. Timbres femininos do modelo base (2026-12-03)
+
+O `f0G40k.pth` (MIT) tem 109 timbres (`emb_g`); a versão anterior expunha 6. Cada timbre converteu as mesmas 3
+falas humanas (LibriSpeech 1272, masculina, tom +10) com `voxium-cli convert` no perfil Equilibrado e foi medido com
+UTMOS22, dois classificadores de gênero e WER (Whisper base.en), como no §7. 62 dos 109 saem femininos nos dois
+classificadores (P > 0,9). Entre os 23 com UTMOS ≥ 3,74 e WER ≤ 7,5%, seis foram escolhidos por qualidade e
+distância acústica entre si (MFCC médio dos trechos vozeados, normalizado):
+
+| Timbre | UTMOS | WER |
+|---|---|---|
+| feminina-narradora (comparação, mesmas falas) | 3,72 | 3,8% |
+| 95 | 3,83 | 3,8% |
+| 88 | 3,80 | 5,7% |
+| 15 | 3,80 | 5,7% |
+| 14 | 3,76 | 3,8% |
+| 5 | 3,76 | 3,8% |
+| 86 | 3,75 | 5,7% |
+
+Entram no fim da lista `speakers` (chaves salvas nas configurações não mudam) com nomes em `speaker_names`.
+Limites: 3 falas por timbre (diferenças de centésimos no UTMOS não são significativas); os classificadores saturam
+(0,999) e não ordenam "quão feminina" é a voz; a escolha final é do ouvinte.
+
+## 9. Limitações dos testes
 
 - Não há testes automatizados de UI (somente captura + navegação scriptada); a lógica de view-model é coberta
   indiretamente.

@@ -107,7 +107,7 @@ tools/model-prep (Python, offline): baixa pesos MIT e exporta/valida ONNX; conve
 
 ## 5. Formatos
 
-- `models/voices/<id>/voice.json`: `{name, speaker_id, speakers[], sample_rate, hop, feature_dim, version, f0, streaming, onnx_sha256, license, source}`
+- `models/voices/<id>/voice.json`: `{name, speaker_id, speakers[], speaker_names[]?, sample_rate, hop, feature_dim, version, f0, streaming, onnx_sha256, license, source}`
 - `models/voices/<id>/model.onnx`: entradas `phone[1,T,768] phone_lengths[1] pitch[1,T] i64 pitchf[1,T] sid[1] rnd[1,192,T] skip_head[1] return_length[1]` → `audio[1,1,return_length*hop]`
 - `%APPDATA%\Voxium\settings.json`: dispositivos, perfil, efeitos, atalhos, voz atual.
 
