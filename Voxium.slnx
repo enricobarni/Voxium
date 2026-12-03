@@ -4,6 +4,7 @@
     <Project Path="src/Voxium.Inference/Voxium.Inference.csproj" />
     <Project Path="src/Voxium.Cli/Voxium.Cli.csproj" />
     <Project Path="src/Voxium.Audio/Voxium.Audio.csproj" />
+    <Project Path="src/Voxium.App/Voxium.App.csproj" />
   </Folder>
   <Folder Name="/tests/">
     <Project Path="tests/Voxium.Tests/Voxium.Tests.csproj" />
