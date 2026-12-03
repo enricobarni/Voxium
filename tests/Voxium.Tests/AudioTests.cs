@@ -159,7 +159,8 @@ public class DeviceTests
             Streaming = StreamingConfig.ForProfile(LatencyProfile.Balanced),
         });
         var lib = new Voxium.Core.Voices.VoiceLibrary(Path.Combine(TestPaths.Models, "voices"));
-        await eng.SelectVoiceAsync(lib.Entries().First());
+        // voz de referência explícita: First() passaria a depender das vozes instaladas (ex.: uma 48 kHz, mais cara)
+        await eng.SelectVoiceAsync(lib.Entries().First(v => v.Model.Id == "voxium-base"));
         eng.Pipeline!.Effects = new EffectSettings { NoiseGate = false }; // força inferência mesmo com sala silenciosa
         await Task.Delay(4000, TestContext.Current.CancellationToken);
         var m = eng.Pipeline!.Metrics;
@@ -276,7 +277,7 @@ public class VirtualCableEndToEndTests
         // t0 real da entrada: o primeiro quadro entregue pelo alimentador (não o início de Start, que abre dispositivos)
         while (eng.FeedStartTimestamp == 0) await Task.Delay(1, ct);
         double tFeed = (eng.FeedStartTimestamp - clock0) / (double)System.Diagnostics.Stopwatch.Frequency;
-        await eng.SelectVoiceAsync(lib.Entries().First());
+        await eng.SelectVoiceAsync(lib.Entries().First(v => v.Model.Id == "voxium-base")); // não depende das vozes instaladas
         var src48 = SoundLoader.Load48kMono(wav);
         double periodSec = (src48.Length + 48000) / 48000.0;
         // cortes em regime: só durante a 2ª repetição (a 1ª inclui carga da voz e saída do bypass)
@@ -330,7 +331,9 @@ public class VirtualCableEndToEndTests
 
         Assert.True(levelDb > -40, $"sinal fraco no microfone virtual: {levelDb:F1} dBFS");
         Assert.True(best > 0.5, $"voz recebida não acompanha a entrada (correlação {best:F2})");
-        Assert.InRange(latencyMs, 100, 1000);
+        // 1100: o perfil Equilibrado troca ~190 ms de latência por lookahead (voz mais natural) e folga contra
+        // jitter (sem cortes); medido 900-930 ms. O controle fino é estimado x medido (abaixo).
+        Assert.InRange(latencyMs, 100, 1100);
         Assert.True(Math.Abs(cents) < 100, $"tom recebido difere {cents:F0} cents");
         // porta de ruído ligada (padrão): blocos silenciosos não podem antecipar a saída e esvaziar a fila
         // (antes da correção: ~0,5 corte/s durante a fala; em regime agora deve ser 0, tolerado 1)

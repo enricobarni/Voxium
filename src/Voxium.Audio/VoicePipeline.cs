@@ -35,6 +35,8 @@ public sealed class VoicePipeline : IDisposable
     private readonly int _inRate;
     private readonly Resampler _to16, _to48;
     private readonly List<float> _fifo16 = new(), _fifo48 = new();
+    private bool _backlog;
+    private double _heldMs; // espera do hold no bloco atual (fora da métrica de processamento)
     private readonly float[] _tmp16, _tmp48;
     private IVoiceConverter? _conv;
     private IVoiceConverter? _pendingConv;
@@ -130,6 +132,7 @@ public sealed class VoicePipeline : IDisposable
             if (_fifo16.Count < b16 || _fifo48.Count < b48) break;
             var blk16 = _fifo16.GetRange(0, b16).ToArray(); _fifo16.RemoveRange(0, b16);
             var blk48 = _fifo48.GetRange(0, b48).ToArray(); _fifo48.RemoveRange(0, b48);
+            _backlog = _fifo16.Count >= b16; // já há outro bloco inteiro esperando: atrasado, não segurar
             try { ProcessBlock(blk16, blk48); }
             catch (Exception e)
             {   // falha de inferência não pode derrubar o áudio: cai para bypass e registra
@@ -166,8 +169,10 @@ public sealed class VoicePipeline : IDisposable
     /// <summary>Espera (sem CPU) até o atraso de entrega comum a todos os blocos convertidos.</summary>
     private void HoldUntil(Stopwatch sw)
     {
-        double left = HoldMs() - sw.Elapsed.TotalMilliseconds;
+        if (_backlog) return; // recuperar atraso acumulado (pico de CPU/GC) tem prioridade sobre a fase constante
+        double t0 = sw.Elapsed.TotalMilliseconds, left = HoldMs() - t0;
         if (left > 1) Thread.Sleep(TimeSpan.FromMilliseconds(left));
+        _heldMs = sw.Elapsed.TotalMilliseconds - t0;
     }
 
     private void UpdateEffects()
@@ -183,6 +188,7 @@ public sealed class VoicePipeline : IDisposable
     private void ProcessBlock(float[] blk16, float[] blk48)
     {
         var sw = Stopwatch.StartNew();
+        _heldMs = 0;
         UpdateEffects();
         var e = Effects;
         float inGain = AudioMath.DbToLinear(e.InputGainDb), outGain = AudioMath.DbToLinear(e.OutputGainDb);
@@ -278,7 +284,7 @@ public sealed class VoicePipeline : IDisposable
         Monitor.Write(monitorMix);
         lock (_recLock) _recorder?.Write(out48);
 
-        double ms = sw.Elapsed.TotalMilliseconds;
+        double ms = sw.Elapsed.TotalMilliseconds - _heldMs; // processamento, sem a espera do hold
         _blocks++;
         if (ms > _blockMs) _late++;
         _recentMs.Add(conv?.LastTimings.TotalMs ?? ms);

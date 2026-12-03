@@ -41,7 +41,7 @@ da correlação cruzada entre os envelopes de energia da entrada e do sinal rece
 | + fila até 1 bloco + 80 ms | 750–760 ms | 641–644 ms | 11–15 | +6 a +9 cents |
 | + atraso constante nos blocos silenciosos | 790–800 ms¹ | 665–690 ms | 1–2 | 0 a +3 cents |
 | + t0 da medição corrigido (3 execuções) | 710–730 ms | 644–689 ms | 2 no aquecimento, 0–1 em regime | +3 a +4 cents |
-| + lookahead 120 ms, folga de 80 ms contra jitter, aquecimento do modelo (atual; 3 execuções) | **900–930 ms** | 840–853 ms | 1 no aquecimento, **0 em regime** | — |
+| + lookahead 120 ms, folga de 80 ms contra jitter, aquecimento do modelo (atual; 3 execuções cada) | **880–890 ms** (voz base 40 kHz); 900–930 ms (voz 48 kHz) | 822–853 ms | 1 no aquecimento, **0 em regime** | — |
 
 Composição atual: bloco 300 + janelas 60 + lookahead 120 (algorítmica 480) + inferência ~260 + fila de saída
 40–60 + buffers WASAPI 60 ≈ 840–860 ms estimados; os ~60 ms restantes são do lado de quem recebe (buffer do cabo e

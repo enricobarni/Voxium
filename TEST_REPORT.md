@@ -177,7 +177,11 @@ fala humana 10,8%, referência offline 11,7%, Voxium 13–15%. O excesso está n
 
 **Cortes** (60 s de fala pelo VB-CABLE, `voxium-cli live`): antes 2–4 underruns em regime sem blocos atrasados
 (fila de saída ~0 ms: pré-buffer por contagem satisfeito por um bloco inteiro); depois 0 em 4 execuções. Teste
-`VirtualCableEndToEndTests` (3 execuções): atraso 900–930 ms, estimativa do app 840–853 ms, 0 cortes em regime.
+`VirtualCableEndToEndTests` (3 execuções; agora fixado na voz base para não depender das vozes instaladas):
+atraso 880–890 ms, estimativa do app 822–836 ms, 0 cortes em regime (com a voz 48 kHz: 900–930 ms). **Expectativa
+alterada:** o limite de atraso do teste subiu de 1000 para 1100 ms por causa da troca deliberada de latência; o
+controle fino continua sendo estimado × medido ≤ 150 ms. O `DeviceTests` também passou a fixar a voz base (com a voz
+48 kHz como primeira da lista e duas suítes em paralelo, o p95 passou do limite de 300 ms numa verificação).
 
 Testes novos: pré-buffer por tempo e nova espera após underrun, ruído do prior determinístico por frame absoluto,
 modelos atuais com entrada `phase0`, alinhamento do `ConvertAll` com lookahead 120 ms. Exportação valida a

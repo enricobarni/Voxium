@@ -285,7 +285,8 @@ public sealed class AudioEngine : IDisposable
             create = Task.Run(() =>
             {
                 var c = RvcStreamingConverter.Create(shared, voice.Model, cfg);
-                c.WarmUp(); // fora da thread de áudio: o 1º bloco real não sai lento nem fixa a fase da saída
+                try { c.WarmUp(); } // fora da thread de áudio: o 1º bloco real não sai lento nem fixa a fase da saída
+                catch { c.Dispose(); throw; } // não vaza a sessão ONNX se o modelo falhar já no aquecimento
                 return c;
             });
             _creates.Add(create); // Start/Dispose esperam todas antes de liberar as sessões compartilhadas
