@@ -93,7 +93,9 @@ public sealed class RvcSynthesizer : IDisposable
     {
         bool hasSr = meta.TryGetValue("voxium.sample_rate", out var s), hasHop = meta.TryGetValue("voxium.hop", out var h);
         if (!hasSr && !hasHop) return null;
-        if (!int.TryParse(s, out int sr) || !int.TryParse(h, out int hop) || hop <= 0 || sr != hop * 100 || sr is < 16000 or > 48000)
+        var inv = System.Globalization.CultureInfo.InvariantCulture;
+        if (!int.TryParse(s, System.Globalization.NumberStyles.None, inv, out int sr) ||
+            !int.TryParse(h, System.Globalization.NumberStyles.None, inv, out int hop) || hop <= 0 || sr != hop * 100 || sr is < 16000 or > 48000)
             throw new InvalidDataException($"formato de áudio declarado no modelo é inválido (taxa '{s}', hop '{h}'): esperado frames de 10 ms até 48 kHz.");
         return (sr, hop);
     }

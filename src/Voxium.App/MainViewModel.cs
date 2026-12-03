@@ -206,8 +206,8 @@ public sealed class MainViewModel : ObservableObject, IDisposable
             VoiceInfo? side = null;
             var sideJson = Path.Combine(Path.GetDirectoryName(dlg.FileName) ?? "", "voice.json");
             try { if (File.Exists(sideJson)) side = JsonSerializer.Deserialize<VoiceInfo>(File.ReadAllText(sideJson), VoiceLibrary.Json); }
-            catch (JsonException) { /* voice.json ilegível: usa o nome do arquivo */ }
-            var name = !string.IsNullOrWhiteSpace(side?.Name) ? side!.Name : Path.GetFileNameWithoutExtension(dlg.FileName);
+            catch (Exception e) when (e is JsonException or IOException or UnauthorizedAccessException) { /* opcional: usa o nome do arquivo */ }
+            var name = !string.IsNullOrWhiteSpace(side?.Name) ? side!.Name.Trim() : Path.GetFileNameWithoutExtension(dlg.FileName);
             _lib.Import(dlg.FileName, name, new VoiceInfo
             {
                 Tags = ["Importada"], Streaming = true, SampleRate = fmt.SampleRate, Hop = fmt.Hop,

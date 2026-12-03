@@ -177,7 +177,13 @@ def main():
             raise SystemExit("apenas modelos RVC v2 com F0 são suportados nesta versão")
         net = load_synth(ck["weight"], cfg)
         name = a.name or os.path.splitext(os.path.basename(a.convert))[0]
-        sr, hop = int(cfg["sr"]), int(np.prod(cfg["upsample_rates"]))
+        sr = cfg["sr"]  # o RVC grava ora número (48000), ora rótulo ("48k")
+        sr = {"32k": 32000, "40k": 40000, "48k": 48000}.get(sr, sr) if isinstance(sr, str) else sr
+        try:
+            sr = int(sr)
+        except ValueError:
+            raise SystemExit(f"taxa de amostragem desconhecida no checkpoint: {cfg['sr']!r}")
+        hop = int(np.prod(cfg["upsample_rates"]))
         export_synth(net, os.path.join(OUT, "voices", name, "model.onnx"), 0,
                      dict(name=name, speaker_id=0, source=a.source or os.path.basename(a.convert),
                           license=a.license or "ver origem do modelo"), sr=sr, hop=hop)
