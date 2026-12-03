@@ -73,10 +73,23 @@ public static class SettingsStore
         path ??= DefaultPath;
         try
         {
-            if (File.Exists(path)) return JsonSerializer.Deserialize<AppSettings>(File.ReadAllText(path), Opts) ?? new();
+            if (File.Exists(path)) return Normalize(JsonSerializer.Deserialize<AppSettings>(File.ReadAllText(path), Opts) ?? new());
         }
-        catch (JsonException) { /* arquivo corrompido: volta ao padrão sem derrubar o app */ }
+        catch (Exception e) when (e is JsonException or IOException or UnauthorizedAccessException or NotSupportedException)
+        { /* arquivo corrompido ou inacessível: volta ao padrão sem derrubar o app */ }
         return new AppSettings();
+    }
+
+    /// <summary>JSON editado à mão pode trazer nulos ou valores fora da faixa; corrige para valores seguros.</summary>
+    private static AppSettings Normalize(AppSettings s)
+    {
+        s.Effects ??= new();
+        s.Hotkeys ??= new();
+        s.Soundboard ??= new();
+        s.Soundboard.RemoveAll(x => x is null || string.IsNullOrWhiteSpace(x.Path));
+        s.Threads = Math.Clamp(s.Threads, 1, Environment.ProcessorCount);
+        s.Language ??= "pt-BR";
+        return s;
     }
 
     public static void Save(AppSettings s, string? path = null)

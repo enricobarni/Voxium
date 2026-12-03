@@ -42,6 +42,10 @@ public sealed class AudioEngine : IDisposable
     private volatile bool _running;
     private readonly AutoResetEvent _dataReady = new(false);
     private SharedModels? _shared;
+    private (InferenceBackend Backend, int Threads) _sharedKey;
+    private readonly object _life = new();
+    private volatile bool _disposed;
+    private Task? _loadTask, _createTask;
     private EngineOptions _opt = new();
     private int _captureRate;
     private OutputBridge? _outBridge, _monBridge;
@@ -61,7 +65,20 @@ public sealed class AudioEngine : IDisposable
 
     public void Start(EngineOptions opt)
     {
-        Stop();
+        lock (_life) StartCore(opt);
+    }
+
+    private void StartCore(EngineOptions opt)
+    {
+        ObjectDisposedException.ThrowIf(_disposed, this);
+        StopCore();
+        WaitPending();
+        // Backend/threads mudaram: as sessões ONNX precisam ser recriadas (a thread DSP já terminou em StopCore).
+        if (_shared != null && _sharedKey != (opt.Backend, opt.Threads))
+        {
+            if (_leakedPipelines == 0) _shared.Dispose();
+            _shared = null;
+        }
         _opt = opt;
         var inDev = AudioDevices.Open(opt.InputDeviceId, capture: true);
         _capture = new WasapiCapture(inDev, true, opt.CaptureBufferMs);
@@ -78,12 +95,17 @@ public sealed class AudioEngine : IDisposable
         _capture.RecordingStopped += (_, e) => { if (e.Exception != null && _running) SetStatus(EngineState.Error, $"captura parou: {e.Exception.Message}"); };
 
         var outDev = AudioDevices.Open(opt.OutputDeviceId, capture: false);
-        (_out, _outProv, _outBridge) = OpenOutput(outDev, Pipeline.Output, opt.RenderLatencyMs);
+        (_out, _outProv, _outBridge) = OpenOutput(outDev, Pipeline.Output, opt.RenderLatencyMs, opt.Streaming.BlockMs);
         _outProv.Muted = opt.MuteOutput;
+        string? monitorError = null;
         if (opt.MonitorDeviceId != null)
         {
-            var monDev = AudioDevices.Open(opt.MonitorDeviceId, capture: false);
-            (_mon, _monProv, _monBridge) = OpenOutput(monDev, Pipeline.Monitor, opt.RenderLatencyMs);
+            try
+            {
+                var monDev = AudioDevices.Open(opt.MonitorDeviceId, capture: false);
+                (_mon, _monProv, _monBridge) = OpenOutput(monDev, Pipeline.Monitor, opt.RenderLatencyMs, opt.Streaming.BlockMs);
+            }
+            catch (Exception e) { monitorError = e.Message; _mon = null; _monProv = null; _monBridge = null; } // monitor é opcional
         }
 
         _running = true;
@@ -93,15 +115,27 @@ public sealed class AudioEngine : IDisposable
         _out.Play();
         _mon?.Play();
         SetStatus(EngineState.Loading, "carregando modelos…");
-        Task.Run(() =>
+        _loadTask = Task.Run(() =>
         {
             try
             {
-                _shared ??= new SharedModels(new OrtSessionFactory(opt.Backend, opt.Threads), opt.ModelsDir);
-                SetStatus(EngineState.Running, "pronto");
+                if (_shared == null)
+                {
+                    var shared = new SharedModels(new OrtSessionFactory(opt.Backend, opt.Threads), opt.ModelsDir);
+                    if (_disposed) { shared.Dispose(); return; }
+                    _shared = shared; _sharedKey = (opt.Backend, opt.Threads);
+                }
+                SetStatus(EngineState.Running, monitorError == null ? "pronto" : $"pronto (monitor indisponível: {monitorError})");
             }
             catch (Exception e) { SetStatus(EngineState.Error, $"falha ao carregar modelos: {e.Message}"); }
         });
+    }
+
+    /// <summary>Espera cargas de modelo/conversor em andamento (rodam no pool, sem contexto de UI).</summary>
+    private void WaitPending()
+    {
+        try { _loadTask?.Wait(TimeSpan.FromSeconds(60)); } catch { }
+        try { _createTask?.Wait(TimeSpan.FromSeconds(60)); } catch { }
     }
 
     /// <summary>Adapta o anel de 48 kHz do pipeline à taxa/canais do dispositivo de saída.</summary>
@@ -121,12 +155,18 @@ public sealed class AudioEngine : IDisposable
         }
     }
 
-    private static (WasapiOut, RingWaveProvider, OutputBridge) OpenOutput(MMDevice dev, RingBuffer src48, int latencyMs)
+    private static (WasapiOut, RingWaveProvider, OutputBridge) OpenOutput(MMDevice dev, RingBuffer src48, int latencyMs, int blockMs)
     {
         WaveFormat mix;
         using (var ac = dev.CreateAudioClient()) mix = ac.MixFormat;
         var bridge = new OutputBridge(src48, mix.SampleRate);
-        var prov = new RingWaveProvider(bridge.DeviceRing, mix.SampleRate, mix.Channels) { PrebufferFrames = mix.SampleRate / 20 }; // 50 ms
+        // Relógios de captura e reprodução derivam: se a fila crescer além de 1,5 bloco (na taxa do dispositivo),
+        // o próprio consumidor descarta o excesso (mantém o anel SPSC: só o consumidor move o índice de leitura).
+        var prov = new RingWaveProvider(bridge.DeviceRing, mix.SampleRate, mix.Channels)
+        {
+            PrebufferFrames = mix.SampleRate / 20, // 50 ms
+            MaxQueuedFrames = Math.Min(bridge.DeviceRing.Capacity / 2, (int)(blockMs * 1.5 * mix.SampleRate / 1000)),
+        };
         var w = new WasapiOut(dev, AudioClientShareMode.Shared, true, latencyMs);
         w.Init(prov);
         return (w, prov, bridge);
@@ -142,33 +182,29 @@ public sealed class AudioEngine : IDisposable
             while (_running)
             {
                 _dataReady.WaitOne(20);
-                int n;
-                while ((n = _captureRing!.Read(buf)) > 0) Pipeline!.Feed(buf.AsSpan(0, n));
-                LimitLatency(_outBridge);
-                LimitLatency(_monBridge);
-                _outBridge!.Pump();
-                _monBridge?.Pump();
-                if (Pipeline!.LastError is { } err && State != EngineState.Error)
-                    SetStatus(EngineState.Error, $"conversão desativada após erro: {err.Message}");
+                try
+                {
+                    int n;
+                    while ((n = _captureRing!.Read(buf)) > 0) Pipeline!.Feed(buf.AsSpan(0, n));
+                    _outBridge!.Pump();
+                    _monBridge?.Pump();
+                    if (Pipeline!.LastError is { } err && State != EngineState.Error)
+                        SetStatus(EngineState.Error, $"conversão desativada após erro: {err.Message}");
+                }
+                catch (Exception e)
+                {   // uma falha inesperada não pode derrubar o processo nem girar em loop quente
+                    if (State != EngineState.Error) SetStatus(EngineState.Error, $"erro no processamento de áudio: {e.Message}");
+                    Thread.Sleep(50);
+                }
             }
         }
         finally { if (h != IntPtr.Zero) AvRevertMmThreadCharacteristics(h); }
     }
 
-    /// <summary>Relógios de captura e reprodução derivam; se a fila de saída crescer além de 1,5 bloco, descarta o excesso.</summary>
-    private void LimitLatency(OutputBridge? b)
-    {
-        if (b == null) return;
-        int max = (int)(b.DeviceRing.Capacity / 2.0);
-        int limit = Math.Min(max, (int)(_opt.Streaming.BlockMs * 1.5 * VoicePipeline.OutRate / 1000));
-        int excess = b.DeviceRing.Count - limit;
-        if (excess > 0) b.DeviceRing.Skip(excess);
-    }
-
     public ConversionParams Params
     {
         get => _params;
-        set { _params = value; if (Pipeline?.Converter is { } c) c.Params = c.Params with { SpeakerId = value.SpeakerId, F0Method = value.F0Method }; }
+        set { _params = value; if (Pipeline is { } p) p.F0 = value.F0Method; }
     }
 
     /// <summary>Carrega (em segundo plano) e ativa uma voz. Retorna quando o conversor está pronto.</summary>
@@ -176,15 +212,29 @@ public sealed class AudioEngine : IDisposable
     {
         while (State == EngineState.Loading) await Task.Delay(50);
         if (_shared == null || Pipeline == null) throw new InvalidOperationException(Status);
-        var conv = await Task.Run(() => RvcStreamingConverter.Create(_shared, voice.Model, _opt.Streaming));
+        var shared = _shared; var pipeline = Pipeline; var cfg = _opt.Streaming;
+        var create = Task.Run(() => RvcStreamingConverter.Create(shared, voice.Model, cfg));
+        _createTask = create;
+        var conv = await create;
         conv.Params = new ConversionParams { SpeakerId = voice.SpeakerId, F0Method = _opt.F0 };
-        _params = conv.Params;
-        Pipeline.SetConverter(conv);
+        lock (_life)
+        {
+            // o engine pode ter sido reiniciado/descartado enquanto o conversor era criado
+            if (_disposed || !ReferenceEquals(pipeline, Pipeline)) { conv.Dispose(); return; }
+            _params = conv.Params;
+            pipeline.F0 = _opt.F0;
+            pipeline.SetConverter(conv);
+        }
         CurrentVoiceKey = voice.Key;
         SetStatus(EngineState.Running, $"voz: {voice.DisplayName}");
     }
 
     public void Stop()
+    {
+        lock (_life) StopCore();
+    }
+
+    private void StopCore()
     {
         _running = false;
         _dataReady.Set();
@@ -207,7 +257,13 @@ public sealed class AudioEngine : IDisposable
 
     public void Dispose()
     {
-        Stop();
+        lock (_life)
+        {
+            if (_disposed) return;
+            _disposed = true;
+            StopCore();
+            WaitPending(); // não liberar sessões enquanto um conversor/modelo ainda está sendo criado
+        }
         if (_leakedPipelines == 0) _shared?.Dispose(); // compartilhado com um pipeline possivelmente ainda ativo
         _shared = null;
         _dataReady.Dispose();

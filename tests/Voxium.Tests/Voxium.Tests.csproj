@@ -1,6 +1,7 @@
 <Project Sdk="Microsoft.NET.Sdk">
   <PropertyGroup>
     <TargetFramework>net10.0-windows</TargetFramework>
+    <UseWPF>true</UseWPF>
     <PlatformTarget>x64</PlatformTarget>
     <OutputType>Exe</OutputType>
     <IsPackable>false</IsPackable>
@@ -15,6 +16,7 @@
     <ProjectReference Include="..\..\src\Voxium.Core\Voxium.Core.csproj" />
     <ProjectReference Include="..\..\src\Voxium.Inference\Voxium.Inference.csproj" />
     <ProjectReference Include="..\..\src\Voxium.Audio\Voxium.Audio.csproj" />
+    <ProjectReference Include="..\..\src\Voxium.App\Voxium.App.csproj" />
   </ItemGroup>
   <ItemGroup>
     <Using Include="Xunit" />

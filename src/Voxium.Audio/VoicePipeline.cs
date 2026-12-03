@@ -64,6 +64,9 @@ public sealed class VoicePipeline : IDisposable
     public volatile bool MonitorEnabled;
     /// <summary>Push-to-talk: quando false, a voz não vai ao microfone virtual (o soundboard continua).</summary>
     public volatile bool TalkGate = true;
+    private volatile int _f0 = -1;
+    /// <summary>Método de F0 pedido pela UI; aplicado pela thread DSP no próximo bloco (null = manter o do conversor).</summary>
+    public F0Method? F0 { get => _f0 < 0 ? null : (F0Method)_f0; set => _f0 = value is { } v ? (int)v : -1; }
     public EffectSettings Effects { get; set; } = new();
     public PipelineMetrics Metrics { get; private set; } = new();
     public Exception? LastError { get; private set; }
@@ -178,7 +181,9 @@ public sealed class VoicePipeline : IDisposable
         float[] out48 = new float[blk48.Length];
         if (conv != null)
         {
-            conv.Params = conv.Params with { PitchSemitones = e.PitchSemitones };
+            var f0 = F0 ?? conv.Params.F0Method;
+            if (conv.Params.PitchSemitones != e.PitchSemitones || conv.Params.F0Method != f0)
+                conv.Params = conv.Params with { PitchSemitones = e.PitchSemitones, F0Method = f0 }; // só esta thread escreve Params
             var wet = new float[conv.OutputBlockSamples];
             if (converting || _wasConverting)
             {

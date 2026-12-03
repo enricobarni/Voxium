@@ -29,6 +29,24 @@ public class SettingsTests
     }
 
     [Fact]
+    public void Load_normalizes_nulls_and_out_of_range_values()
+    {
+        var dir = Path.Combine(Path.GetTempPath(), $"vx-{Guid.NewGuid():N}");
+        var p = Path.Combine(dir, "settings.json");
+        try
+        {
+            Directory.CreateDirectory(dir);
+            File.WriteAllText(p, """{ "Effects": null, "Hotkeys": null, "Soundboard": [ null, { "Name": "a", "Path": "" } ], "Threads": 999 }""");
+            var l = SettingsStore.Load(p);
+            Assert.NotNull(l.Effects);
+            Assert.NotNull(l.Hotkeys);
+            Assert.Empty(l.Soundboard);
+            Assert.InRange(l.Threads, 1, Environment.ProcessorCount);
+        }
+        finally { if (Directory.Exists(dir)) Directory.Delete(dir, true); }
+    }
+
+    [Fact]
     public void Profiles_have_increasing_latency()
     {
         var lo = StreamingConfig.ForProfile(LatencyProfile.LowLatency);
