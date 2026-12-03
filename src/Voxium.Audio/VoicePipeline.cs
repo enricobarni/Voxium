@@ -48,6 +48,7 @@ public sealed class VoicePipeline : IDisposable
     private double _bassDb = double.NaN, _trebleDb = double.NaN;
     private float _inGain = 1, _outGain = 1;
     private bool _wasConverting;
+    private float _talk = 1f;
     private int _blockMs;
     private readonly List<double> _recentMs = new();
     private readonly List<(float[] data, int pos, bool monitorOnly)> _sounds = new();
@@ -61,6 +62,8 @@ public sealed class VoicePipeline : IDisposable
     public RingBuffer Monitor { get; } = new(OutRate * 4);
     public volatile bool ConversionEnabled = true;
     public volatile bool MonitorEnabled;
+    /// <summary>Push-to-talk: quando false, a voz não vai ao microfone virtual (o soundboard continua).</summary>
+    public volatile bool TalkGate = true;
     public EffectSettings Effects { get; set; } = new();
     public PipelineMetrics Metrics { get; private set; } = new();
     public Exception? LastError { get; private set; }
@@ -203,6 +206,9 @@ public sealed class VoicePipeline : IDisposable
         _reverb.Process(out48);
         AudioMath.RampGain(out48, _outGain, outGain);
         _outGain = outGain;
+
+        if (!TalkGate) AudioMath.RampGain(out48, _talk, 0f); else if (_talk < 1f) AudioMath.RampGain(out48, _talk, 1f);
+        _talk = TalkGate ? 1f : 0f;
 
         // soundboard
         if (_stopSounds)
