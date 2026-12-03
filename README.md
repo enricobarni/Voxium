@@ -54,8 +54,19 @@ máquina de referência). *YIN* reduz o custo de F0 (~25 ms → ~3 ms por bloco)
 ### Vozes
 
 A versão inclui `Voxium Base` (seis timbres do modelo pré-treinado RVC v2 40 kHz). Para importar outra voz,
-converta um `.pth` RVC v2 40 kHz para ONNX com `tools/model-prep/export_models.py --convert modelo.pth` e use
-**Importar modelo…**; o arquivo é validado antes de ser copiado. Só use vozes que você tem direito de usar.
+converta um `.pth` RVC v2 com F0 (40 kHz ou 48 kHz) para ONNX e use **Importar modelo…** apontando para o
+`model.onnx` gerado; o arquivo é validado antes de ser copiado e a taxa de amostragem é lida do próprio modelo:
+
+```powershell
+cd tools\model-prep
+.venv\Scripts\python export_models.py --convert C:\caminho\voz.pth --name minha-voz --license MIT --source "origem"
+```
+
+Só use vozes que você tem direito de usar. Modelos 48 kHz custam ~13% mais CPU por bloco que os de 40 kHz.
+
+**Voz feminina a partir de voz masculina:** escolha um modelo feminino e suba o tom em **+8 a +12 semitons**
+(Efeitos → Tom). O modelo muda o timbre (formantes); a altura vem da sua fala. Avaliação objetiva de duas vozes
+femininas de terceiros (classificadores de gênero, formantes e inteligibilidade) em `TEST_REPORT.md`.
 
 ### Linha de comando
 
@@ -90,7 +101,8 @@ Estrutura: `src/Voxium.Core` (DSP, WAV, vozes, configurações) · `src/Voxium.I
 - Interface só em português; UI renderizada por software (o modo GPU do WPF mostrou janela branca na máquina de
   teste; `Voxium.exe --gpu-ui` reativa).
 - DirectML em GPU integrada Intel foi ~2× mais lento que a CPU.
-- Importação aceita só modelos RVC v2 de 40 kHz exportados pelo `export_models.py` (arquivo `.onnx` único).
+- Importação aceita modelos RVC v2 com F0 de 40 ou 48 kHz exportados pelo `export_models.py` (arquivo `.onnx`
+  único); RVC v1, modelos sem F0 e índice `.index` (FAISS) não são suportados.
 - `voxium-cli live` não tem `--help`: sem `--mute`, toca a voz na saída padrão.
 
 ## Documentação

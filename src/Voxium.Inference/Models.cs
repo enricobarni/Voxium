@@ -79,8 +79,23 @@ public sealed class RvcSynthesizer : IDisposable
             throw new InvalidDataException($"modelo incompatível com o Voxium (entradas ausentes: {string.Join(", ", missing)}). " +
                                            "Converta-o com tools/model-prep/export_models.py --convert.");
         }
-        SampleRate = sampleRate; Hop = hop;
+        try { DeclaredFormat = ParseDeclaredFormat(_s.ModelMetadata.CustomMetadataMap); }
+        catch { _s.Dispose(); throw; }
+        // o formato gravado no grafo pelo exportador prevalece sobre o voice.json (que pode estar errado ou ausente)
+        (SampleRate, Hop) = DeclaredFormat ?? (sampleRate, hop);
         _rng = new Random(seed);
+    }
+
+    /// <summary>Taxa e hop gravados no .onnx por export_models.py; null em exportações antigas (assumidas 40 kHz).</summary>
+    public (int SampleRate, int Hop)? DeclaredFormat { get; }
+
+    public static (int SampleRate, int Hop)? ParseDeclaredFormat(IReadOnlyDictionary<string, string> meta)
+    {
+        bool hasSr = meta.TryGetValue("voxium.sample_rate", out var s), hasHop = meta.TryGetValue("voxium.hop", out var h);
+        if (!hasSr && !hasHop) return null;
+        if (!int.TryParse(s, out int sr) || !int.TryParse(h, out int hop) || hop <= 0 || sr != hop * 100 || sr is < 16000 or > 48000)
+            throw new InvalidDataException($"formato de áudio declarado no modelo é inválido (taxa '{s}', hop '{h}'): esperado frames de 10 ms até 48 kHz.");
+        return (sr, hop);
     }
 
     /// <summary>Sintetiza os frames [skipHead, skipHead+returnLength) usando todo o contexto.</summary>
