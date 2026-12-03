@@ -1,0 +1,20 @@
+{
+ "source": "speech16k.wav",
+ "samples": 158304,
+ "mel_rmvpe": [
+  128,
+  990
+ ],
+ "f0_rmvpe": [
+  990
+ ],
+ "cv_torch": [
+  494,
+  768
+ ],
+ "resample_sine48_to_16": [
+  16000
+ ],
+ "f0_voiced_frames": 665,
+ "f0_median_hz": 183.8636932373047
+}
