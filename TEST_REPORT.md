@@ -209,6 +209,25 @@ Entram no fim da lista `speakers` (chaves salvas nas configurações não mudam)
 Limites: 3 falas por timbre (diferenças de centésimos no UTMOS não são significativas); os classificadores saturam
 (0,999) e não ordenam "quão feminina" é a voz; a escolha final é do ouvinte.
 
+### 8.1 Voz treinada localmente (`feminina-hifi92`, local, não versionada)
+
+Ajuste fino de `f0G40k`/`f0D40k` (MIT) com 8,6 min da locutora 92 do Hi-Fi TTS (CC-BY-4.0, audiolivros LibriVox),
+features extraídas com os mesmos `contentvec.onnx`/`rmvpe.onnx` do app, perdas do RVC oficial, 2.400 passos em CPU
+(~6–8 s/passo, ~4,5 h). Avaliação nas 20 falas do §7 (tom +10) e distância acústica (MFCC) até 100 falas reais da
+locutora:
+
+| Voz | UTMOS | WER | Distância até a locutora |
+|---|---|---|---|
+| feminina-narradora | 3,76 | 10,8% | 6,46 |
+| Voxium Base 95 | 3,87 | 11,4% | 7,15 |
+| treinada, 800 passos | 4,06 | 14,0% | 1,66 |
+| treinada, 1.600 passos | 3,95 | 12,5% | 1,90 |
+| **treinada, 2.400 passos (escolhida)** | 3,97 | 13,1% | 1,49 |
+
+Escolhido o passo 2.400 (mais próximo da locutora; UTMOS empatado com o de 800 dentro da variação). WER ~2 pontos
+acima da narradora: 8,6 min de dados cobrem pouco de alguns fonemas. A licença CC-BY-4.0 exige atribuição ao
+Hi-Fi TTS (Bakhturina et al., 2021), registrada no `voice.json`. Scripts de preparo/treino ficaram fora do repositório.
+
 ## 9. Limitações dos testes
 
 - Não há testes automatizados de UI (somente captura + navegação scriptada); a lógica de view-model é coberta
