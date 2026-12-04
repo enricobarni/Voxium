@@ -70,6 +70,19 @@ cd tools\model-prep
 
 Só use vozes que você tem direito de usar. Modelos 48 kHz custam ~13% mais CPU por bloco que os de 40 kHz.
 
+**Treinar uma voz nova** (CPU, sem GPU): grave ou reúna 8–15 min de fala limpa de **uma** pessoa que autorizou o
+uso (ou use um conjunto aberto como o Hi-Fi TTS, CC-BY-4.0, que exige atribuição) e rode, em `tools\model-prep`:
+
+```powershell
+.venv\Scripts\python fetch_models.py                       # inclui o discriminador f0D40k (hash conferido)
+.venv\Scripts\python train_prep.py --audio C:\gravacoes\ana --out ..\..\work\ana
+.venv\Scripts\python train_rvc.py --data ..\..\work\ana --steps 2400 --save-every 400
+.venv\Scripts\python export_models.py --convert ..\..\work\ana\ana_s2400.pth --name ana --license "..." --source "..."
+```
+
+O treino leva ~4,5 h para 2.400 passos num i5-13420H e retoma de onde parou se interrompido. Compare os
+checkpoints intermediários de ouvido antes de escolher (exemplo e avaliação em `TEST_REPORT.md` §8.1).
+
 **Voz feminina a partir de voz masculina:** escolha um modelo feminino e suba o tom em **+8 a +12 semitons**
 (Efeitos → Tom). O modelo muda o timbre (formantes); a altura vem da sua fala. Avaliação objetiva de duas vozes
 femininas de terceiros (classificadores de gênero, formantes e inteligibilidade) em `TEST_REPORT.md`.
