@@ -7,3 +7,7 @@ transformers==5.25.1
 huggingface_hub
 scipy
 soundfile
+# treino de vozes (train_prep.py / train_rvc.py)
+librosa==1.0.1
+# opcional: só para ler o Hi-Fi TTS em parquet (train_prep.py --hifi-tts)
+# pyarrow
